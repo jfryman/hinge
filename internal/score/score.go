@@ -231,7 +231,7 @@ func ways(b *Book, v Values, have map[string]bool, c *Command, r *Result) {
 		if name == "steady" || name == "own-checks" || name == "ci" && have["own-checks"] || have[name] || !fits(evidence[name].only, c.Files) { // nobody can do "steady"
 			continue
 		}
-		if own := tied[name]; own != "" && !inPlay(own, r.Parts) && !b.usedAfterTurn(name, v) {
+		if own := tied[name]; own != "" && !inPlay(own, r.Parts) && !b.usedAfterTurn(name, v) && !b.helps(name, r.Parts) {
 			continue
 		}
 		for _, p := range r.Parts {
@@ -322,6 +322,16 @@ func ways(b *Book, v Values, have map[string]bool, c *Command, r *Result) {
 // tied are proofs that help with "does it work" too, but make sense only when
 // the action has that other part.
 var tied = map[string]string{"named": "rights", "restored": "copy", "fresh": "copy", "twin": "safety"}
+
+// helps: the proof counts for a part in play that is not "does it work".
+func (b *Book) helps(name string, parts []Part) bool {
+	for _, p := range parts {
+		if _, ok := b.Left[p.Name+"."+name]; ok && p.Name != "works" {
+			return true
+		}
+	}
+	return false
+}
 
 func inPlay(part string, parts []Part) bool {
 	for _, p := range parts {
