@@ -26,22 +26,23 @@ type Part struct {
 
 // Result is the score of one action under one book.
 type Result struct {
-	ID      string   `json:"id,omitempty"`
-	Risk    int      `json:"risk"`
-	Proof   string   `json:"proof"`
-	Kinds   []string `json:"kinds"`
-	Opens   []string `json:"opens"`
-	Needs   string   `json:"needs"` // the most that any part needs
-	Level   int      `json:"level"` // 0 nothing, 1 D or C, 2 B or A, 3 S or the owner
-	Outcome string   `json:"outcome"`
-	Parts   []Part   `json:"parts"`
-	Facts   Values   `json:"facts"`
-	Why     []string `json:"why"`     // the points, largest first
-	Steps   []string `json:"steps"`   // names of the steps in Opens
-	Minutes int      `json:"minutes"` // work for all of Opens, a rough guess
-	Days    int      `json:"days"`    // time that has to pass
-	Book    string   `json:"book"`
-	Runs    bool     `json:"runs"` // it changes something that runs, so a second check has something to look at
+	RestoreAgeSeconds *int64   `json:"restore_age_seconds,omitempty"`
+	ID                string   `json:"id,omitempty"`
+	Risk              int      `json:"risk"`
+	Proof             string   `json:"proof"`
+	Kinds             []string `json:"kinds"`
+	Opens             []string `json:"opens"`
+	Needs             string   `json:"needs"` // the most that any part needs
+	Level             int      `json:"level"` // 0 nothing, 1 D or C, 2 B or A, 3 S or the owner
+	Outcome           string   `json:"outcome"`
+	Parts             []Part   `json:"parts"`
+	Facts             Values   `json:"facts"`
+	Why               []string `json:"why"`     // the points, largest first
+	Steps             []string `json:"steps"`   // names of the steps in Opens
+	Minutes           int      `json:"minutes"` // work for all of Opens, a rough guess
+	Days              int      `json:"days"`    // time that has to pass
+	Book              string   `json:"book"`
+	Runs              bool     `json:"runs"` // it changes something that runs, so a second check has something to look at
 }
 
 // Evaluate scores one action. now is used for the age of evidence only.
@@ -52,9 +53,14 @@ func Evaluate(b *Book, a *Areas, act *Action, now time.Time) Result {
 	}
 	v, why := a.settle(act)
 	shown := shown(a, act, now)
+	var gaps []string
+	swap := act.Class == "replacement" || act.Swap != nil
+	if swap {
+		shown, gaps = a.replacement(act, v, now)
+	}
 	// A merge says by its files which things of others it touches. That it works
 	// is another matter, so it counts for this one part only.
-	if c.Files && len(act.Files) > 0 && v["unread"] == "no" {
+	if !swap && c.Files && len(act.Files) > 0 && v["unread"] == "no" {
 		shown["other.exact"] = true
 	}
 	r := measure(b, v, shown)
@@ -65,8 +71,23 @@ func Evaluate(b *Book, a *Areas, act *Action, now time.Time) Result {
 		}
 	}
 	sort.SliceStable(r.Why, func(i, j int) bool { return points(r.Why[i]) > points(r.Why[j]) })
-	if r.Outcome == Prove || r.Outcome == Ask {
+	if !swap && (r.Outcome == Prove || r.Outcome == Ask) {
 		ways(b, v, shown, c, &r)
+	}
+	if act.Swap != nil && !act.Swap.Restore.At.IsZero() {
+		age := int64(now.Sub(act.Swap.Restore.At) / time.Second)
+		r.RestoreAgeSeconds = &age
+	}
+	if len(gaps) > 0 {
+		r.Outcome = Prove
+		r.Proof = "F"
+		r.Opens = gaps // these and no others: free evidence is refused here, so to ask for it would be an errand
+	} else if swap && (r.Outcome == Ask || r.Outcome == Prove) {
+		for _, p := range r.Parts {
+			if gradeRank(p.Has) < gradeRank(p.Needs) {
+				r.Opens = append(r.Opens, fmt.Sprintf("not by this road: %s needs %s, a replacement proves %s", p.Name, p.Needs, p.Has))
+			}
+		}
 	}
 	return r
 }
