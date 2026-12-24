@@ -148,17 +148,25 @@ func ParseAreas(raw []byte) (*Areas, error) {
 			errs = append(errs, fmt.Errorf("areas: swap %d needs a target and rows", i+1))
 		}
 		for name, direction := range s.Rows {
-			if name == "" || direction != "min" && direction != "max" {
+			if strings.TrimSpace(name) == "" || direction != "min" && direction != "max" {
 				errs = append(errs, fmt.Errorf("areas: swap %s: row %q is min or max", s.Target, name))
 			}
 		}
 	}
 	models := map[string]string{}
 	for family, names := range a.Models {
+		if strings.TrimSpace(family) == "" || len(names) == 0 {
+			errs = append(errs, fmt.Errorf("areas: models: family %q needs a name and aliases", family))
+		}
 		for _, n := range names {
-			n = strings.ToLower(n)
-			if n == "" || n != strings.TrimSpace(n) || models[n] != "" && models[n] != family {
-				errs = append(errs, fmt.Errorf("areas: models: %q is empty, or in two of them", n))
+			if n == "" || n != strings.TrimSpace(n) {
+				errs = append(errs, fmt.Errorf("areas: models: %q is empty or has surrounding whitespace", n))
+			}
+			for other, owner := range models {
+				if strings.EqualFold(n, other) && family != owner {
+					errs = append(errs, fmt.Errorf("areas: models: %q is in two families", n))
+					break
+				}
 			}
 			models[n] = family
 		}

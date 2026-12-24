@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jfryman/hinge/internal/score"
 )
@@ -104,7 +106,11 @@ func runScore(ctx context.Context, args []string, env Env) error {
 				return err
 			}
 			var act score.Action
-			dec := json.NewDecoder(env.Stdin)
+			raw, err := replacementJSON(env.Stdin)
+			if err != nil {
+				return err
+			}
+			dec := json.NewDecoder(bytes.NewReader(raw))
 			dec.DisallowUnknownFields()
 			if err = dec.Decode(&act); err != nil {
 				return err
@@ -236,4 +242,66 @@ func scoreBatch(text string, areas *score.Areas, env Env) error {
 		}
 	}
 	return in.Err()
+}
+
+// replacementJSON bounds work before decoding and rejects ambiguous objects.
+// A case variant of a field is accepted by encoding/json, but never alongside
+// another spelling of the same key.
+func replacementJSON(r io.Reader) ([]byte, error) {
+	const limit = 1 << 20
+	raw, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > limit {
+		return nil, errors.New("replacement exceeds 1 MiB")
+	}
+	if !utf8.Valid(raw) {
+		return nil, errors.New("replacement must be UTF-8")
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var scan func(int) error
+	scan = func(depth int) error {
+		if depth > 64 {
+			return errors.New("replacement JSON is too deeply nested")
+		}
+		tok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		end, ok := tok.(json.Delim)
+		if !ok {
+			return nil
+		}
+		seen := map[string]bool{}
+		for dec.More() {
+			if end == '{' {
+				key, err := dec.Token()
+				if err != nil {
+					return err
+				}
+				folded := strings.Map(func(r rune) rune {
+					lowest := r
+					for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
+						lowest = min(lowest, next)
+					}
+					return lowest
+				}, key.(string))
+				if seen[folded] {
+					return fmt.Errorf("duplicate replacement JSON key %q", key)
+				}
+				seen[folded] = true
+			}
+			if err := scan(depth + 1); err != nil {
+				return err
+			}
+		}
+		_, err = dec.Token()
+		return err
+	}
+	if err := scan(0); err != nil {
+		return nil, err
+	}
+	return raw, nil
 }
