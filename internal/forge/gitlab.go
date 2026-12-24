@@ -140,7 +140,10 @@ func (g *gitlab) Fetch(ctx context.Context, ref Ref, opt Options) (*facts.Change
 			}
 			f.Added, f.Removed = patchStats(d.Diff)
 			f.Additions, f.Deletions = len(f.Added), len(f.Removed)
-			f.NoPatch = d.Diff == "" || d.TooLarge || d.Collapsed
+			// An empty file, a move and a new mode have an empty diff; a binary
+			// file has a sentence instead of one.
+			f.NoPatch = d.TooLarge || d.Collapsed || strings.HasPrefix(d.Diff, "Binary files ") ||
+				d.Diff == "" && !d.NewFile && !d.DeletedFile && !d.RenamedFile && d.AMode == d.BMode
 			cut = cut || d.TooLarge || d.Collapsed
 			f.Special = !plain(d.AMode) || !plain(d.BMode)
 			c.Files = append(c.Files, f)
@@ -167,7 +170,7 @@ func (g *gitlab) Fetch(ctx context.Context, ref Ref, opt Options) (*facts.Change
 		}
 		for i := range c.Files {
 			f := &c.Files[i]
-			if d, ok := long[f.Path]; f.NoPatch && ok && d.Diff != "" && !d.TooLarge && !d.Collapsed {
+			if d, ok := long[f.Path]; f.NoPatch && ok && d.Diff != "" && !strings.HasPrefix(d.Diff, "Binary files ") && !d.TooLarge && !d.Collapsed {
 				f.Added, f.Removed = patchStats(d.Diff)
 				f.Additions, f.Deletions, f.NoPatch = len(f.Added), len(f.Removed), false
 			}
