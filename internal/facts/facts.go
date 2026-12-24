@@ -48,6 +48,7 @@ type File struct {
 	// Added holds the added lines (without the leading "+"), for content
 	// rules. Empty when the forge did not return a patch (binary, too large).
 	Added   []string `json:"-"`
+	Removed []string `json:"-"` // the lines that go, the same way
 	NoPatch bool     `json:"no_patch,omitempty"`
 }
 

@@ -16,6 +16,14 @@ human decisions for a while.
 5. **Track record from the audit log:** `hinge record` computes merged and
    reverted per identity and area, using the back-test's follow-up links.
 
+## `hinge score`
+
+- Lookups for each class of action, first the ones with the most cases: who
+  made it, is there a copy, what lives only on that machine.
+- A program that runs the old checks on a change that edits its checks.
+- Counting since the last second check, not only for 24 hours (slow harm).
+- One policy for both: `eval` reads the book too, then its tiers go.
+
 ## Then
 
 6. **Merger:** T0 merges, T1 after the window with hold handling, approved

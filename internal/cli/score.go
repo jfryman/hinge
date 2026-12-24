@@ -1,0 +1,174 @@
+package cli
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/jfryman/hinge/internal/score"
+)
+
+// question is what a checker asks about one action. Everything else that may
+// be in the request is not read: words of the asking agent are no facts.
+type question struct {
+	Command struct {
+		Class         string          `json:"class"`
+		Target        string          `json:"target"`
+		Argv          []string        `json:"argv"`
+		Preconditions json.RawMessage `json:"preconditions"`
+		Digest        string          `json:"digest"`
+	} `json:"command"`
+	Asker struct {
+		Subject string `json:"subject"`
+		Owner   string `json:"owner"`
+	} `json:"asker"`
+	Book string `json:"book"`
+	Text string `json:"text"`
+}
+
+// found is what a lookup program answers.
+type found struct {
+	Place    string           `json:"place"`
+	Count    int              `json:"count"`
+	Authors  []string         `json:"authors"`
+	Files    []score.File     `json:"files"`
+	Lookups  []score.Lookup   `json:"lookups"`
+	Evidence []score.Evidence `json:"evidence"`
+}
+
+// answer is what the checker reads.
+type answer struct {
+	For   string   `json:"for"`
+	Book  string   `json:"book"`
+	At    int64    `json:"at"`
+	Risk  int      `json:"risk"`
+	Proof string   `json:"proof"`
+	Kinds []string `json:"kinds"`
+	Opens []string `json:"opens"`
+}
+
+const lookupTime = 45 * time.Second
+
+func runScore(ctx context.Context, args []string, env Env) error {
+	fs := flag.NewFlagSet("hinge score", flag.ContinueOnError)
+	fs.SetOutput(env.Stderr)
+	bookPath := fs.String("book", "", "rule book, for --batch; else the text comes with the question")
+	areasPath := fs.String("areas", "", "what places and commands mean")
+	batch := fs.Bool("batch", false, "score recorded actions, one JSON object a line, oldest first")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *areasPath == "" || *batch != (*bookPath != "") {
+		return usageError("--areas <file> is required, and --book <file> with --batch only")
+	}
+	raw, err := os.ReadFile(*areasPath)
+	if err != nil {
+		return err
+	}
+	areas, err := score.ParseAreas(raw)
+	if err != nil {
+		return err
+	}
+	if env.Stdin == nil {
+		return errors.New("nothing on stdin")
+	}
+	if *batch {
+		text, err := os.ReadFile(*bookPath)
+		if err != nil {
+			return err
+		}
+		return scoreBatch(string(text), areas, env)
+	}
+	var q question
+	dec := json.NewDecoder(io.LimitReader(env.Stdin, 4<<20))
+	if err := dec.Decode(&q); err != nil {
+		return fmt.Errorf("the question can't be read: %w", err)
+	}
+	book, err := score.ParseBook(q.Text)
+	if err != nil {
+		return err
+	}
+	if q.Book != "" && strings.TrimPrefix(q.Book, "sha256:") != book.Hash {
+		return errors.New("the text is not the book that the question names")
+	}
+	if q.Command.Digest == "" {
+		return errors.New("a command without a digest")
+	}
+	act := &score.Action{At: env.Now(), Digest: q.Command.Digest, Class: q.Command.Class, Target: q.Command.Target,
+		Words: strings.Join(q.Command.Argv, " "), Asker: q.Asker.Subject, Owner: q.Asker.Owner}
+	lookup(ctx, areas, q, act, env)
+	r := score.Evaluate(book, areas, act, env.Now())
+	return json.NewEncoder(env.Stdout).Encode(answer{act.Digest, book.Hash, env.Now().Unix(), r.Risk, r.Proof, r.Kinds, r.Opens})
+}
+
+// lookup runs the programs for this class. One that fails, is late or answers
+// nonsense has found nothing, and nothing counts as the worst.
+func lookup(ctx context.Context, areas *score.Areas, q question, act *score.Action, env Env) {
+	in, _ := json.Marshal(map[string]any{"command": q.Command, "asker": q.Asker})
+	ctx, stop := context.WithTimeout(ctx, lookupTime)
+	defer stop()
+	for _, p := range areas.Lookups {
+		if ok, _ := path.Match(p.Class, act.Class); !ok || len(p.Run) == 0 {
+			continue
+		}
+		cmd := exec.CommandContext(ctx, p.Run[0], p.Run[1:]...)
+		cmd.Stdin, cmd.Env, cmd.WaitDelay = bytes.NewReader(in), []string{"PATH=/usr/bin:/bin"}, time.Second
+		out, err := cmd.Output()
+		var f found
+		if err == nil {
+			err = json.Unmarshal(out, &f)
+		}
+		if err != nil {
+			fmt.Fprintf(env.Stderr, "hinge: lookup %s: %v\n", path.Base(p.Run[0]), err)
+			continue
+		}
+		if f.Place != "" {
+			act.Place = f.Place
+		}
+		act.Count += f.Count
+		act.Authors = append(act.Authors, f.Authors...)
+		act.Files = append(act.Files, f.Files...)
+		act.Lookups = append(act.Lookups, f.Lookups...)
+		act.Evidence = append(act.Evidence, f.Evidence...)
+	}
+}
+
+// scoreBatch scores the past again, with the ledger filled as it goes.
+func scoreBatch(text string, areas *score.Areas, env Env) error {
+	book, err := score.ParseBook(text)
+	if err != nil {
+		return err
+	}
+	in, out := bufio.NewScanner(env.Stdin), json.NewEncoder(env.Stdout)
+	in.Buffer(nil, 64<<20)
+	var ledger score.Ledger
+	var last time.Time
+	for n := 1; in.Scan(); n++ {
+		var act score.Action
+		dec := json.NewDecoder(bytes.NewReader(in.Bytes()))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&act); err != nil {
+			return fmt.Errorf("line %d: %w", n, err)
+		}
+		if act.At.Before(last) {
+			return fmt.Errorf("line %d is older than the one before it", n)
+		}
+		last = act.At
+		act.Lookups = append(act.Lookups, ledger.Look(areas, &act))
+		ledger.Add(areas, &act)
+		if err := out.Encode(score.Evaluate(book, areas, &act, act.At)); err != nil {
+			return err
+		}
+	}
+	return in.Err()
+}

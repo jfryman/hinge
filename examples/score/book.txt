@@ -1,0 +1,128 @@
+rule book 1
+follows nothing
+owner human:alice
+from 2026-01-01
+until 2026-02-01
+
+risk up to 10 needs proof F
+risk up to 30 needs proof D
+risk up to 45 needs proof C
+risk up to 70 needs proof B
+risk up to 90 needs proof A
+risk above asks me
+
+autonomous agents risk up to 70
+directed agents risk up to 90
+
+kind access needs proof A
+kind as-person asks me
+kind busy needs proof B
+kind copy needs proof A
+kind everything needs proof B
+kind flood needs proof B
+kind judge asks me
+kind last-copy needs proof S
+kind money needs proof C
+kind new-ground needs proof B
+kind no-way-back needs proof A
+kind not-yours needs proof B
+kind over-limit asks me
+kind people needs proof B
+kind public needs proof B
+kind safety needs proof A
+kind unread asks me
+
+rule code
+  may change.merge
+  on team/app
+  who agent:helper
+  for human:alice
+  if pipeline.green is true
+  risk up to 70
+  a day 30
+
+weight access.judge 40
+weight access.less 10
+weight access.more 25
+weight access.names 10
+weight access.none 0
+weight busy.no 0
+weight busy.yes 20
+weight leaves.as-person 40
+weight leaves.no 0
+weight leaves.owner 0
+weight leaves.people 20
+weight leaves.public 15
+weight left.back.exact 3
+weight left.back.parked 0
+weight left.back.rehearsed 1
+weight left.back.second 2
+weight left.back.seen 3
+weight left.copy.fresh 3
+weight left.copy.restored 1
+weight left.copy.second 2
+weight left.copy.two-places 0
+weight left.other.exact 4
+weight left.other.fresh 3
+weight left.other.parked 1
+weight left.other.second 2
+weight left.other.unused 3
+weight left.people.read-back 1
+weight left.people.scanned 3
+weight left.people.second 2
+weight left.people.template 3
+weight left.rights.ci 4
+weight left.rights.exact 4
+weight left.rights.expires 0
+weight left.rights.named 3
+weight left.rights.old-checks 4
+weight left.rights.refused 1
+weight left.rights.second 2
+weight left.safety.read-back 1
+weight left.safety.second 2
+weight left.safety.twin 3
+weight left.works.ci 4
+weight left.works.day 1
+weight left.works.exact 4
+weight left.works.named 3
+weight left.works.old-checks 4
+weight left.works.parked 1
+weight left.works.read-back 1
+weight left.works.restored 3
+weight left.works.second 2
+weight left.works.seen 3
+weight left.works.steady 3
+weight left.works.tests 3
+weight left.works.twin 3
+weight left.works.week 0
+weight loses.copy 20
+weight loses.last 45
+weight loses.nothing 0
+weight loses.remade 5
+weight made.agent 5
+weight made.new 0
+weight made.person 15
+weight made.task 0
+weight made.unknown 20
+weight money.none 0
+weight money.over 40
+weight money.within 10
+weight reach.all 30
+weight reach.app 10
+weight reach.house 20
+weight reach.self 0
+weight safety.comfort 5
+weight safety.guard 30
+weight safety.none 0
+weight seen.first 10
+weight seen.often 0
+weight seen.seldom 5
+weight size.few 0
+weight size.flood 25
+weight size.many 10
+weight undo.known 5
+weight undo.none 30
+weight undo.slow 15
+weight undo.tried 0
+weight unread.no 0
+weight unread.yes 40

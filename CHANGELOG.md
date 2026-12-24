@@ -14,3 +14,9 @@
   one root).
 - Back-test: stricter `fix_ref` link (fix word near the reference, or in the
   title; docs-only changes are not fixes).
+- `hinge score`: risk (0 to 100) and proof (F to S) of any action, not only
+  merges. All weights and needs come from a signed rule book; every no names
+  what would open the way.
+- `hinge lookup`: what the forge knows about a merge, as facts for a score.
+- Fixed: an added line that begins with `++` was taken for a diff header, so
+  content rules did not see it.

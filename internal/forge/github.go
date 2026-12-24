@@ -83,7 +83,7 @@ func (g *github) Fetch(ctx context.Context, ref Ref, opt Options) (*facts.Change
 			case "renamed":
 				f.Status, f.OldPath = "renamed", d.Previous
 			}
-			f.Added, _, _ = patchStats(d.Patch)
+			f.Added, f.Removed = patchStats(d.Patch)
 			c.Files = append(c.Files, f)
 		}
 		return true

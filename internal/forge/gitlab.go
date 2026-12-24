@@ -133,7 +133,8 @@ func (g *gitlab) Fetch(ctx context.Context, ref Ref, opt Options) (*facts.Change
 			case d.RenamedFile:
 				f.Status, f.OldPath = "renamed", d.OldPath
 			}
-			f.Added, f.Additions, f.Deletions = patchStats(d.Diff)
+			f.Added, f.Removed = patchStats(d.Diff)
+			f.Additions, f.Deletions = len(f.Added), len(f.Removed)
 			f.NoPatch = d.Diff == "" || d.TooLarge || d.Collapsed
 			c.Files = append(c.Files, f)
 		}

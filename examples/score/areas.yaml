@@ -1,0 +1,24 @@
+# What places and commands mean, for `hinge score`. No points here: they are in the rule book (book.txt).
+# Keep it where agents can't write. Unknown keys are errors; a command or a path in no line counts as the worst.
+version: 1
+sources: [forge, render, log, ledger, backups, checks]   # who may state a fact or a proof
+day: {many: 8, flood: 20}                                # in 24 hours, for one person's agents together
+
+commands:   # the first that matches
+  - {class: change.merge, target: "**", files: true, facts: {undo: known, loses: nothing, made: new, access: none, leaves: "no", money: none, safety: none, unread: "no"}}
+  - {class: file.delete, target: "**", destroys: true, facts: {access: none, leaves: "no", money: none, safety: none, unread: "no"}}
+  - {class: service.restart, target: "**", facts: {undo: known, loses: nothing, made: new, access: none, leaves: "no", money: none, safety: none, unread: "no"}}
+  - {class: message.send, target: "**", facts: {undo: known, loses: nothing, made: new, reach: self, access: none, money: none, safety: none, unread: "no"}, suspect: {leaves: as-person}}
+
+inert:
+  paths: ["*.md", "docs/**", "lode/**"]
+  not: ["AGENTS.md", "SKILL.md"]
+
+files:      # all that match, the worst value of each fact counts
+  - {name: the app, paths: ["src/**", "deploy/**"], facts: {reach: app}}
+  - {name: logins, paths: ["auth/**"], facts: {reach: all, access: more}}
+  - {name: this gate, paths: ["gate/**"], facts: {reach: all, access: judge}}
+  - {name: rights in the text, paths: ["deploy/**"], lines: "(?i)^kind: clusterrole|privileged", suspect: {access: more}}
+
+# lookups:  # programs that find out the rest; command and asker as JSON on stdin, {place, count, authors, files, lookups, evidence} on stdout
+#   - {class: "file.*", run: [/usr/lib/hinge/lookup-files]}

@@ -163,3 +163,10 @@ func TestListMergedAndErrors(t *testing.T) {
 		t.Error("a URL outside the API base must be refused, so the token cannot leak to another host")
 	}
 }
+
+func TestPatchLines(t *testing.T) {
+	added, removed := patchStats("--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n-old\n+++ hidden: ClusterRole\n--- gone\n same")
+	if len(added) != 1 || added[0] != "++ hidden: ClusterRole" || len(removed) != 2 {
+		t.Errorf("%q %q", added, removed)
+	}
+}
