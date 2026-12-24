@@ -71,3 +71,24 @@ commands:
 		t.Fatal("changed after the signature, and passed")
 	}
 }
+
+func TestReplacementJSONLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw string
+		wantErr   bool
+	}{
+		{"unique legacy spelling", `{"replacement":{"Old":"blue"}}`, false},
+		{"same field under different spelling", `{"replacement":{"Old":"blue","old":"green"}}`, true},
+		{"nested duplicate", `{"replacement":{"Card":{"rate":1,"rate":2}}}`, true},
+		{"Unicode fold", `{"replacement":{"ſignature":null,"Signature":null}}`, true},
+		{"at byte limit", `{}` + strings.Repeat(" ", (1<<20)-2), false},
+		{"oversized scorecard", `{"replacement":{"Card":{"` + strings.Repeat("x", 1<<20) + `":1}}}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := replacementJSON(strings.NewReader(tc.raw))
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("got %v; want error %v", err, tc.wantErr)
+			}
+		})
+	}
+}

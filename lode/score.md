@@ -187,8 +187,11 @@ checker means no pass.
 **What the areas must say first** (their hash is in the signed book, so the
 builder can't change it): `replacement_key`, `checkers`, `swaps` (for each kind
 of target the rows that no scorecard may lack, each `min` or `max`) and
-`models` (all names of each model). A kind, a row or a name that isn't there
-is a no.
+`models` (all names of each model). A target without required rows or a model without a known name is a no.
+All matching swap entries apply, and conflicting directions for a shared
+row are a configuration gap. Additional rows are allowed if also measured.
+Model aliases compare without case; equivalent aliases cannot name
+different families.
 
 ```yaml
 swaps:
@@ -202,12 +205,27 @@ models: {one: [vendor/one, one-20260101], two: [vendor/two]}
 1. `CardSignature`, before the new one is there: target, old, new, time and
    the card. The values are what the recorder itself measured on the old one,
    with its own clock. Lowered, dated back or taken from another service, the
-   card no longer fits its signature.
+   card no longer fits its signature if changed after signing. The signature
+   does not independently timestamp the lock or attest the build time.
 2. `Signature`, last: the whole action.
 
 Every observation names what it was seen on (`Of`): the restore the target, the
 way back the old one, the alarm the new one, the review the digest of the plan.
-Old and new are plain small names, one spelling for one place.
+Old and new are lowercase names without redundant path separators or dot
+segments. The recorder must still resolve real-world aliases independently.
+
+For a local dry run, copy the example book and areas, add a replacement
+command and the recorder public key, and refresh the book dates and the
+`areas sha256:<hex>` line. Use RFC 3339 timestamps. In the action, put
+`class`, `count`, `target`, `digest`, `at`, `asker`, and `authors` at
+the top and the recorder fields under `replacement`. A `Card` entry is
+an object with `Direction` and `Value`; a `Results` entry is an integer.
+Use the same book and areas flags for both signing calls. Add
+`CardSignature` before requesting the snapshot payload; add `Signature`
+only after signing that payload. With OpenSSL, use
+`pkeyutl -sign -rawin -inkey key.pem -in payload` and base64-encode its
+output, not the payload. Input is one UTF-8 JSON object, at most 1 MiB;
+do not repeat keys, including case variants.
 
 The recorder fetches itself, and never takes from the builder: the build's
 authors and models, the plan, the ledger, the results and the checker's

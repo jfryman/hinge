@@ -249,3 +249,54 @@ func TestReplacementBelievesTheRecorder(t *testing.T) {
 		})
 	}
 }
+
+func TestMatchingSwapRequirements(t *testing.T) {
+	b, a, fixture, sign, _ := swapLab(t)
+	a.Swaps = append(a.Swaps, Swap{"**", map[string]string{"extra": "min"}})
+	act := fixture()
+	sign(act)
+	if got := Evaluate(b, a, act, now); got.Outcome != Prove || !strings.Contains(strings.Join(got.Opens, " "), "extra") {
+		t.Fatalf("overlapping row missing: %+v", got)
+	}
+	a.Swaps[1].Rows = map[string]string{"rate": "max"}
+	if got := Evaluate(b, a, act, now); got.Outcome != Prove || !strings.Contains(strings.Join(got.Opens, " "), "conflicting") {
+		t.Fatalf("conflicting rows: %+v", got)
+	}
+}
+
+func TestFoldedModelAliases(t *testing.T) {
+	raw := read(t, "areas.yaml") + "\nmodels: {one: ['Σ'], two: ['ς']}\n"
+	if _, err := ParseAreas([]byte(raw)); err == nil {
+		t.Fatal("accepted equivalent aliases in two families")
+	}
+}
+
+func TestReplacementEvidenceEdges(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(*Action)
+		want string
+	}{
+		{"empty scorecard", func(a *Action) { a.Swap.Card = nil; a.Swap.Results = nil }, Prove},
+		{"exact boundaries", func(a *Action) {
+			a.At = now.Add(-5 * time.Minute)
+			a.Swap.Parked = a.At
+			a.Swap.Restore.At = now.Add(-30 * day)
+			a.Swap.Compared = now.Add(-day)
+		}, Check},
+		{"beyond boundary", func(a *Action) { a.Swap.Restore.At = now.Add(-30*day - time.Nanosecond) }, Prove},
+		{"future snapshot", func(a *Action) { a.At = now.Add(time.Nanosecond) }, Prove},
+		{"same record", func(a *Action) { a.Swap.Alarm.Record = a.Swap.Rollback.Record }, Prove},
+		{"canonical place", func(a *Action) { a.Swap.Old = "a/../green"; a.Swap.Rollback.Of = a.Swap.Old }, Prove},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, a, fixture, sign, _ := swapLab(t)
+			act := fixture()
+			tc.edit(act)
+			sign(act)
+			if got := Evaluate(b, a, act, now); got.Outcome != tc.want {
+				t.Fatalf("got %s: %v; want %s", got.Outcome, got.Opens, tc.want)
+			}
+		})
+	}
+}

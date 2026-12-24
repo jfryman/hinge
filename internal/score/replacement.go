@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"path"
 	"regexp"
 	"sort"
 	"strings"
@@ -81,13 +82,24 @@ type Swap struct {
 	Rows   map[string]string `yaml:"rows"`
 }
 
-func (a *Areas) rows(target string) map[string]string {
+func (a *Areas) rows(target string) (map[string]string, bool) {
+	rows := map[string]string{}
 	for _, s := range a.Swaps {
-		if policy.Match(s.Target, target) {
-			return s.Rows
+		if !policy.Match(s.Target, target) {
+			continue
+		}
+		for name, direction := range s.Rows {
+			if prior, ok := rows[name]; ok && prior != direction {
+				return nil, false
+			}
+			rows[name] = direction
 		}
 	}
-	return nil
+	return rows, true
+}
+
+func validPlace(s string) bool {
+	return placePattern.MatchString(s) && path.Clean(s) == s
 }
 
 // family is the model behind a name, "" if the areas don't have the name. Names
@@ -144,7 +156,7 @@ func (a *Areas) replacement(act *Action, v Values, now time.Time) (map[string]bo
 	snap.Swap = r
 	data, e := SwapPayload(snap)
 	require(err == nil && len(key) == ed25519.PublicKeySize && e == nil && ed25519.Verify(key, data, r.Signature), "get independent recorder signature on this exact snapshot")
-	require(r.Mode == "park" && placePattern.MatchString(r.Old) && placePattern.MatchString(r.New) && r.Old != r.New, "park, never delete, the distinct predecessor")
+	require(r.Mode == "park" && validPlace(r.Old) && validPlace(r.New) && r.Old != r.New, "park, never delete, the distinct predecessor")
 	fresh := func(t time.Time, age time.Duration) bool {
 		return !t.IsZero() && !t.Before(r.Built) && !t.After(now) && now.Sub(t) <= age
 	}
@@ -152,14 +164,19 @@ func (a *Areas) replacement(act *Action, v Values, now time.Time) (map[string]bo
 	require(!r.Locked.IsZero() && r.Locked.Before(r.Built) && fresh(r.Compared, day), "freeze scorecard before build and compare within a day")
 	card, e := CardPayload(snap)
 	require(len(key) == ed25519.PublicKeySize && e == nil && ed25519.Verify(key, card, r.CardSignature), "get the recorder's signature on the scorecard, given before the build")
-	rows, lacks := a.rows(act.Target), []string{}
+	rows, consistent := a.rows(act.Target)
+	lacks := []string{}
 	for name, direction := range rows {
 		if r.Card[name].Direction != direction {
 			lacks = append(lacks, name)
 		}
 	}
 	sort.Strings(lacks)
-	require(len(rows) > 0, "name in the areas the rows that this kind of replacement must have")
+	if !consistent {
+		require(false, "resolve conflicting scorecard directions in the matching areas")
+	} else {
+		require(len(rows) > 0, "name in the areas the rows that this kind of replacement must have")
+	}
 	require(len(lacks) == 0, "measure the rows that the areas want too: "+strings.Join(lacks, ", "))
 	good := len(r.Card) > 0 && len(r.Results) == len(r.Card)
 	for name, base := range r.Card {
@@ -170,7 +187,9 @@ func (a *Areas) replacement(act *Action, v Values, now time.Time) (map[string]bo
 	records := map[string]bool{}
 	observed := func(o Observation, of string, age time.Duration) bool {
 		ok := o.Pass && of != "" && o.Of == of && digestPattern.MatchString(o.Record) && !records[o.Record] && fresh(o.At, age)
-		records[o.Record] = true
+		if ok {
+			records[o.Record] = true
+		}
 		return ok
 	}
 	require(observed(r.Restore, act.Target, 30*day), "restore exactly this and compare, within 30 days")
