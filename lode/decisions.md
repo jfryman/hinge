@@ -25,6 +25,12 @@
 | D19 | Glob matching is a small local function (`*`, `?`, `**`; a pattern without a slash matches the base name anywhere) | Avoids a dependency; behaviour is in `TestMatch` |
 | D20 | **Novelty is counted from new files in the change** (`novelty`) | A first back-test over about 970 merged changes in one environment showed where a low tier was wrong most often: brand-new components, which needed a fix within hours far more than edits to existing ones. Counting new files under a component root needs no history and is monotonic |
 | D21 | **The back-test links a fix only when the fix word and the reference share a line, or the title says fix** | The first run linked changelogs and "step 2 of !N" notes as fixes. Loose links make every tier look bad and hide the real misses |
+| D22 | **`hinge score`: two scales instead of one tier, for any action.** Risk from facts, proof from evidence; proof never lowers risk | The maintainer asked for a scale with room, and for deletes and applies as well as merges. One number that proof can lower hides how bad a thing could get |
+| D23 | **Proof is a ladder for each part of the risk; the weakest part decides** | Otherwise cheap proofs add up to a pass for a dangerous action |
+| D24 | **Every floor has a way through except the one about who decides** | "There should be ways that a PR can always get past an approval bar without me." A way is found by scoring again, so it is known to work |
+| D25 | **Weights and needs live in a rule book that a person signs; what paths and commands mean lives in the areas file** | The numbers are policy and his. The areas are knowledge about places and change often; they need protection, not a signature for each line |
+| D26 | **The answer names the hash of the areas, and a book can pin it; lookups speak for their own sources; a second check comes from a named login** | An independent check of the score got through at each of these places: one edited line in the areas made a delete free under the same signed book, a lookup could speak as any source, and "helper" counted as somebody else than "agent:helper" |
+| D27 | **A book has to name its areas, and the areas say who alone may state a fact (`states`)** | With the line left out, D26 was a choice of whoever wrote the book. And a word search in a log took a secret that a person had typed for one the agent had made, because the agent had quoted the command: its delete needed no second check. Who made a thing comes from a record or stays unknown |
 
 ## Open questions for the maintainer
 

@@ -72,10 +72,11 @@ func TestGitLabFetch(t *testing.T) {
 		mr: `{"iid":7,"title":"Add index","description":"d","author":{"username":"agent-mid"},"source_branch":"f","target_branch":"main",
 		     "sha":"abc","draft":false,"labels":["x"],"created_at":"2026-01-02T03:04:05Z","merged_at":"2026-01-03T03:04:05Z",
 		     "merge_user":{"username":"alice"},"web_url":"https://gitlab.example/group/app/-/merge_requests/7","changes_count":"3",
-		     "head_pipeline":{"id":1,"sha":"abc","status":"success"}}`,
+		     "head_pipeline":{"id":1,"sha":"abc","status":"success","finished_at":"2026-01-03T03:00:00Z"}}`,
 		mr + "/diffs": `[{"old_path":"a.go","new_path":"a.go","diff":"@@ -1 +1,2 @@\n-old\n+new\n+DROP TABLE x\n"},
 		                {"old_path":"old.md","new_path":"new.md","renamed_file":true,"diff":""}]`,
-		mr + "/diffs?page=2": `[{"old_path":"gone.txt","new_path":"gone.txt","deleted_file":true,"diff":"@@ -1 +0,0 @@\n-x\n"}]`,
+		mr + "/diffs?page=2": `[{"old_path":"gone.txt","new_path":"gone.txt","deleted_file":true,"diff":"@@ -1 +0,0 @@\n-x\n"},{"old_path":"a.zip","new_path":"a.zip","new_file":true,"diff":"Binary files /dev/null and b/a.zip differ\n"},{"old_path":".keep","new_path":".keep","new_file":true,"diff":""},{"old_path":"long.json","new_path":"long.json","collapsed":true,"diff":""}]`,
+		mr + "/changes":      `{"changes":[{"old_path":"long.json","new_path":"long.json","diff":"@@ -1 +1 @@\n-1\n+2\n"}]}`,
 		"/api/v4/projects/group%2Fapp/repository/commits/abc/statuses": `[{"id":1,"name":"test","status":"failed"},{"id":2,"name":"test","status":"success"},
 		     {"id":3,"name":"lint","status":"failed"},{"id":4,"name":"plan-bot/plan","status":"success"}]`,
 		"/api/v4/projects/group%2Fapp/pipelines/1/jobs":    `[{"status":"success","started_at":"2026-01-01","runner":{"id":7}}]`,
@@ -93,12 +94,12 @@ func TestGitLabFetch(t *testing.T) {
 	if c.Author != "agent-mid" || c.HeadSHA != "abc" || !c.DefaultBase || c.Merged == nil || c.Merged.By != "alice" || c.Incomplete != "" {
 		t.Errorf("change: %+v", c)
 	}
-	if len(c.Files) != 3 || c.Files[0].Additions != 2 || c.Files[0].Deletions != 1 || c.Files[0].Added[1] != "DROP TABLE x" ||
-		c.Files[1].Status != "renamed" || c.Files[1].OldPath != "old.md" || !c.Files[1].NoPatch || c.Files[2].Status != "deleted" {
+	if len(c.Files) != 6 || !c.Files[3].NoPatch || c.Files[4].NoPatch || c.Files[5].NoPatch || c.Files[5].Added[0] != "2" || c.Files[0].Additions != 2 || c.Files[0].Deletions != 1 || c.Files[0].Added[1] != "DROP TABLE x" ||
+		c.Files[1].Status != "renamed" || c.Files[1].OldPath != "old.md" || c.Files[1].NoPatch || c.Files[2].Status != "deleted" {
 		t.Errorf("files: %+v", c.Files)
 	}
 	// lint failed, but the pipeline's own verdict (allowed-to-fail) wins; the newest "test" status counts.
-	if c.CI.Status != facts.CISuccess || len(c.CI.Checks) != 3 || c.CI.Checks[2] != (facts.Check{Name: "test", Status: "success"}) {
+	if c.CI.Status != facts.CISuccess || c.CI.At.Hour() != 3 || len(c.CI.Checks) != 3 || c.CI.Checks[2] != (facts.Check{Name: "test", Status: "success"}) {
 		t.Errorf("ci: %+v", c.CI)
 	}
 	if len(c.Approvals) != 1 || c.Approvals[0].User != "alice" {
@@ -197,5 +198,12 @@ func TestGitLabRunnerEvidence(t *testing.T) {
 				t.Fatalf("runner evidence = %v; want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestPatchLines(t *testing.T) {
+	added, removed := patchStats("--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n-old\n+++ hidden: ClusterRole\n--- gone\n same")
+	if len(added) != 1 || added[0] != "++ hidden: ClusterRole" || len(removed) != 2 {
+		t.Errorf("%q %q", added, removed)
 	}
 }

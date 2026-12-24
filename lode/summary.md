@@ -1,5 +1,5 @@
 ---
-owns: hinge, hinge policy file, merge risk tiers, one-way door rules, identity ceilings, hinge eval, hinge backtest, hinge audit log
+owns: hinge, hinge policy file, risk score, risk and proof of any action, merge risk tiers, one-way door rules, identity ceilings, hinge eval, hinge backtest, hinge audit log
 not-owns: a deployment's own policy file and identities -> the repo that deploys hinge; code review itself -> the review tool whose output hinge reads as evidence
 ---
 # hinge: summary
@@ -27,6 +27,8 @@ A door turns on a hinge: the name is a nod to one-way and two-way doors.
 | Evidence parsers | Terraform plan JSON and plan-comment text; structured review JSON |
 | `hinge eval <url>` | works: dry run, text or `--json`, optional audit line |
 | `hinge backtest <repo-url>` | works: evaluates merged changes, links later fixes and reverts |
+| `hinge score` | works, used by nothing yet: risk 0-100 and proof F-S for any action, from a signed rule book; [score.md](score.md) |
+| `hinge lookup` | works: files and checks of a merge, as facts for `hinge score` (GET only) |
 | Audit log | hash-chained JSON lines; `hinge audit verify` |
 | Merging, webhooks, status posting | not built. This build cannot write to a forge |
 | Releases | none yet |

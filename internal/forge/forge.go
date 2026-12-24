@@ -205,19 +205,23 @@ func pages[T any](ctx context.Context, g *getter, u string, maxPages int, each f
 	return false, nil
 }
 
-// patchStats splits a unified diff body into added lines and counts.
-func patchStats(patch string) (added []string, adds, dels int) {
+// patchStats gives the added and the removed lines of a unified diff.
+// Lines before the first hunk are headers. After it, "+++ x" is the added line
+// "++ x" and counts like any other.
+func patchStats(patch string) (added, removed []string) {
+	inside := false
 	for _, l := range strings.Split(patch, "\n") {
 		switch {
-		case strings.HasPrefix(l, "+++") || strings.HasPrefix(l, "---"):
+		case strings.HasPrefix(l, "@@"):
+			inside = true
+		case !inside && (strings.HasPrefix(l, "+++") || strings.HasPrefix(l, "---")):
 		case strings.HasPrefix(l, "+"):
-			adds++
 			added = append(added, l[1:])
 		case strings.HasPrefix(l, "-"):
-			dels++
+			removed = append(removed, l[1:])
 		}
 	}
-	return added, adds, dels
+	return added, removed
 }
 
 // rollup turns individual check states into one CI status.
