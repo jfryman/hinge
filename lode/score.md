@@ -57,8 +57,15 @@ without a copy.
   asker on stdin and answer with files, facts and evidence. One that fails,
   is late or says nonsense has found nothing. `hinge lookup` is one for
   merges (files, checks on the commit).
-- **Ledger** (`ledger.go`): counts what ran. All deletes count together,
+- **Ledger** (`ledger.go`): counts what ran. In `--batch` it counts by itself;
+  live, a lookup that speaks for `ledger` gives the number (`day`: how many went
+  before it there in 24 hours), and the limits are those of the areas. All deletes count together,
   except of things a trusted record says were made in the same task.
+- `states` names, for a fact, the only sources that are heard about it. Who
+  made a thing (`made`) belongs to records: an author, a trailer, a ledger of
+  runs. A search in a log finds a name also where somebody quoted it, and then
+  a person's secret counts as made in the task. What no record shows stays
+  unknown.
 - `sources` lists who may state anything. Each lookup program names the ones it
   speaks for; what it says in the name of another is dropped. `settles` says
   whose word ends a suspicion about a fact: a log line can't stand for a render.
@@ -68,9 +75,11 @@ without a copy.
 
 The areas file and the lookup programs belong on the machine that scores.
 Whoever can write them can lower a score. So every answer names the hash of
-the areas (`areas`), and a book may name the areas it was signed with, in a
-line of its own: `areas sha256:<hex>`. With that line, other areas are an
-error and no score. The lookup programs have no hash yet.
+the areas (`areas`), and a book names the areas it was signed with, in a line
+of its own: `areas sha256:<hex>`, over the bytes of the file. Other areas, or a
+book without that line, are an error and no score, in `--batch` too. A comment
+more in the areas needs a new line in the book. The lookup programs have no
+hash yet.
 
 ## Evidence
 
@@ -79,8 +88,8 @@ time, and most of them go stale. A second check counts only from a login
 that the areas name under `checkers`, and never from the one who asks or who
 wrote the change, however the name is spelled. The list, with what an agent has to do and
 a rough guess of the time, is `evidence` in `facts.go`; which rung it is, is
-in the book: `weight left.<part>.<evidence> N`, N rungs below the top. (So a
-smaller number means that more may pass, like with every other weight.)
+in the book: `proof <part>.<evidence> gives A`. (A book that says it in the old
+form, `weight left.<part>.<evidence> N`, is refused.)
 
 ## There is a way through
 
@@ -126,6 +135,10 @@ needed if every part has what it needs, else what the weakest part that falls
 short has. A checker that compares it with the most that is wanted comes to
 the same answer. An error is exit 1 and no answer: treat it as no score.
 
+`--explain` adds the facts, the points and each part with what it needs and has,
+for a log that people read. `runs` in it says whether the change touches anything
+but inert files: only then has a second check something to find.
+
 `hinge score --batch --book FILE --areas FILE` scores recorded actions, one a
 line, oldest first, and fills the ledger as it goes: that is the back-test.
 
@@ -140,10 +153,10 @@ line, oldest first, and fills the ledger as it goes: that is the back-test.
   that were read by hand before their word counts.
 - See a link or a submodule on GitHub: the file list has no modes there. On
   GitLab it is `unread`.
-- Know how old green checks are, or that the target branch has moved since.
-  `hinge lookup` gives them the time of the lookup.
-- Count over a day outside `--batch`: `hinge score` alone has no ledger, so
-  without a lookup for `size` every action counts as a flood.
+- Know that the target branch has moved since the checks ran. Their age it
+  knows: green checks count for seven days after they ended.
+- Count over a day by itself outside `--batch`: without a lookup that gives
+  `day` every action counts as a flood.
 - Notice slow harm below the ledger's limits: eight deletes a day, each fine.
 - Know a fact that no lookup states. Then everything is the worst, and it
   asks more often than it has to. New lookups lower that, nothing else.

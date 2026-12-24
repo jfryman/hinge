@@ -2,8 +2,12 @@
 
 ## Unreleased
 
-- `hinge score`: answers name the hash of the areas file, a book can pin it
-  (`areas sha256:...`); lookups are bound to their `sources`; `checkers` and
+- `hinge score`: reads `proof <part>.<evidence> gives A` in place of
+  `weight left...`; a book has to name its areas file by hash; `states` in the
+  areas says who alone may state a fact; `day` from a lookup; `--explain`; green
+  checks go stale after seven days. `hinge lookup`: long diffs are fetched in
+  full, a binary file is unread (GitLab).
+- `hinge score`: answers name the hash of the areas file; lookups are bound to their `sources`; `checkers` and
   `settles` in the areas. `hinge lookup`: a change that takes tests away or
   edits what the checks run doesn't count as green; links are not plain files
   (GitLab).
