@@ -121,7 +121,10 @@ func (g *gitlab) Fetch(ctx context.Context, ref Ref, opt Options) (*facts.Change
 		Diff        string `json:"diff"`
 		TooLarge    bool   `json:"too_large"`
 		Collapsed   bool   `json:"collapsed"`
+		AMode       string `json:"a_mode"`
+		BMode       string `json:"b_mode"`
 	}
+	plain := func(mode string) bool { return mode == "" || mode == "0" || strings.HasPrefix(mode, "100") }
 	trunc, err := pages(ctx, g.h, mrURL+"/diffs?per_page=100", 30, func(page []glDiff) bool {
 		for _, d := range page {
 			f := facts.File{Path: d.NewPath, Status: "modified"}
@@ -136,6 +139,7 @@ func (g *gitlab) Fetch(ctx context.Context, ref Ref, opt Options) (*facts.Change
 			f.Added, f.Removed = patchStats(d.Diff)
 			f.Additions, f.Deletions = len(f.Added), len(f.Removed)
 			f.NoPatch = d.Diff == "" || d.TooLarge || d.Collapsed
+			f.Special = !plain(d.AMode) || !plain(d.BMode)
 			c.Files = append(c.Files, f)
 		}
 		return true

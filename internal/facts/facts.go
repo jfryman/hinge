@@ -50,6 +50,7 @@ type File struct {
 	Added   []string `json:"-"`
 	Removed []string `json:"-"` // the lines that go, the same way
 	NoPatch bool     `json:"no_patch,omitempty"`
+	Special bool     `json:"special,omitempty"` // a link or a submodule; GitHub doesn't say, GitLab does
 }
 
 // CI status values.

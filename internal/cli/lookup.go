@@ -15,7 +15,12 @@ import (
 
 // ciPaths define the checks: a merge that edits them can't be vouched for by
 // its own green pipeline.
-var ciPaths = []string{".github/**", ".gitlab-ci*", ".gitlab/**", "ci/**"}
+var ciPaths = []string{".github/**", ".gitlab-ci*", ".gitlab/**", "ci/**",
+	"makefile", "justfile", "conftest.py", "pytest.ini", "tox.ini", "noxfile.py"}
+
+// testPaths are the tests. New ones are welcome; a change that takes away more
+// of them than it adds can't call on its own green pipeline.
+var testPaths = []string{"**/test/**", "**/tests/**", "**/testdata/**", "*_test.*", "test_*", "*.test.*", "*.spec.*"}
 
 // runLookup prints what the forge knows about a merge in the form that
 // hinge score takes from a lookup. It reads with GET only.
@@ -52,10 +57,18 @@ func runLookup(ctx context.Context, args []string, env Env) error {
 func fromForge(c *facts.Change, digest, commit string, now time.Time) found {
 	f := found{Authors: []string{c.Author}}
 	ci := c.CI.Status == facts.CISuccess && (c.CI.SHA == "" || c.CI.SHA == c.HeadSHA) && (commit == "" || commit == c.HeadSHA)
-	own := false
+	own, tests := false, 0
 	add := func(path, status string, from facts.File) {
-		f.Files = append(f.Files, score.File{Path: path, Status: status, Unread: from.NoPatch, Lines: append(append([]string{}, from.Added...), from.Removed...)})
+		f.Files = append(f.Files, score.File{Path: path, Status: status, Unread: from.NoPatch, Special: from.Special, Lines: append(append([]string{}, from.Added...), from.Removed...)})
 		own = own || policy.MatchAny(ciPaths, strings.ToLower(path))
+		if policy.MatchAny(testPaths, strings.ToLower(path)) {
+			if status != "added" {
+				tests -= len(from.Removed)
+			}
+			if status != "deleted" {
+				tests += len(from.Added)
+			}
+		}
 	}
 	for _, x := range c.Files {
 		if x.OldPath != "" && x.OldPath != x.Path { // a move is one path gone and one new
@@ -70,7 +83,7 @@ func fromForge(c *facts.Change, digest, commit string, now time.Time) found {
 	}
 	if ci {
 		name := "ci"
-		if own {
+		if own || tests < 0 {
 			name = "own-checks"
 		}
 		f.Evidence = append(f.Evidence, score.Evidence{Name: name, For: digest, Source: "checks", At: now})
