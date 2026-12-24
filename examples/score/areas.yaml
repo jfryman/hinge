@@ -3,6 +3,7 @@
 version: 1
 sources: [forge, render, log, ledger, backups, checks]   # who may state a fact or a proof
 settles: {access: [render], loses: [render, backups]}      # whose word ends a suspicion; a fact not named here: any source
+states: {made: [forge, ledger, backups]}                   # who alone may state this fact: a log of typed commands is no record of who made a thing
 checkers: [agent:other]                                  # logins whose second check counts; none, if this line is missing
 day: {many: 8, flood: 20}                                # in 24 hours, for one person's agents together
 
@@ -20,7 +21,8 @@ files:      # all that match, the worst value of each fact counts
   - {name: the app, paths: ["src/**", "deploy/**"], facts: {reach: app}}
   - {name: logins, paths: ["auth/**"], facts: {reach: all, access: more}}
   - {name: this gate, paths: ["gate/**"], facts: {reach: all, access: judge}}
+  - {name: an image from somebody new, paths: ["deploy/**"], lines: "^image:", but: "^image: registry\\.example/team/", facts: {access: more}}
   - {name: rights in the text, paths: ["deploy/**"], lines: "(?i)^kind: clusterrole|privileged", suspect: {access: more}}
 
-# lookups:  # programs that find out the rest; command and asker as JSON on stdin, {place, count, authors, files, lookups, evidence} on stdout
+# lookups:  # programs that find out the rest; command and asker as JSON on stdin, {place, day, count, authors, files, lookups, evidence} on stdout
 #   - {class: "file.*", run: [/usr/lib/hinge/lookup-files], sources: [log, backups]}   # it speaks for these sources only

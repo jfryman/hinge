@@ -77,8 +77,8 @@ var evidence = map[string]struct {
 	fresh   time.Duration
 	only    string // "files": for merges only, "words": for commands only
 }{
-	"ci":         {"get the checks green on this exact commit", 10, 0, 0, "files"},
-	"old-checks": {"run the checks as they were before this change on it, since it edits its own", 15, 0, 0, "files"},
+	"ci":         {"get the checks green on this exact commit", 10, 0, 7 * day, "files"},
+	"old-checks": {"run the checks as they were before this change on it, since it edits its own", 15, 0, 7 * day, "files"},
 	"own-checks": {"", 0, 0, 0, "files"}, // green, but the change edits them: no rung, only so that a no doesn't ask for them again
 	"exact":      {"run the preview, so that it names each thing it will touch", 2, 0, day, "words"},
 	"seen":       {"have code compare the result before and after (a render, a plan)", 5, 0, 0, ""},
@@ -217,6 +217,7 @@ type Action struct {
 	Authors  []string   `json:"authors,omitempty"`
 	Place    string     `json:"place,omitempty"` // what is counted together in a day
 	Count    int        `json:"count,omitempty"` // things this one action touches
+	Day      *int       `json:"day,omitempty"`   // how many went before it there in 24 hours, if a lookup counted
 	Files    []File     `json:"files,omitempty"`
 	Lookups  []Lookup   `json:"lookups,omitempty"`
 	Evidence []Evidence `json:"evidence,omitempty"`

@@ -25,6 +25,10 @@ type Areas struct {
 	// Settles: for a fact, the sources whose word ends a suspicion. A fact that
 	// isn't here is settled by any source.
 	Settles map[string][]string `yaml:"settles"`
+	// States: for a fact, the only sources that may say anything about it. What
+	// another one says is not heard, so the fact stays at its worst. A log of
+	// what was typed and quoted is no record of who made a thing.
+	States map[string][]string `yaml:"states"`
 	// Checkers: the logins whose second check counts. None: nobody's does.
 	Checkers []string `yaml:"checkers"`
 	// Commands: the first one that matches says what is known about a command
@@ -66,6 +70,7 @@ type Area struct {
 	Paths []string `yaml:"paths"`
 	Not   []string `yaml:"not"`
 	Lines string   `yaml:"lines"` // regexp: only if a line that differs matches
+	But   string   `yaml:"but"`   // regexp: a line that matches this too doesn't count
 	Gone  bool     `yaml:"gone"`  // only if the file is deleted
 	Facts Values   `yaml:"facts"`
 	// Suspect values count until a lookup has settled that fact, and then the
@@ -73,7 +78,7 @@ type Area struct {
 	// somebody who has rendered it.
 	Suspect Values `yaml:"suspect"`
 
-	lines *regexp.Regexp
+	lines, but *regexp.Regexp
 }
 
 // Limits for the ledger: how many in 24 hours are many, and a flood.
@@ -120,11 +125,13 @@ func ParseAreas(raw []byte) (*Areas, error) {
 			}
 		}
 	}
-	for name, sources := range a.Settles {
-		if values(name) == nil || len(sources) == 0 {
-			errs = append(errs, fmt.Errorf("areas: settles: no such fact, or no source: %s", name))
+	for key, list := range map[string]map[string][]string{"settles": a.Settles, "states": a.States} {
+		for name, sources := range list {
+			if values(name) == nil || len(sources) == 0 {
+				errs = append(errs, fmt.Errorf("areas: %s: no such fact, or no source: %s", key, name))
+			}
+			known(key+" "+name, sources)
 		}
-		known("settles "+name, sources)
 	}
 	for i, p := range a.Lookups {
 		if p.Class == "" || len(p.Run) == 0 || len(p.Sources) == 0 {
@@ -156,10 +163,10 @@ func ParseAreas(raw []byte) (*Areas, error) {
 	for i := range a.Files {
 		f := &a.Files[i]
 		small(f.Paths, f.Not)
-		f.lines = compile("area "+f.Name, f.Lines)
+		f.lines, f.but = compile("area "+f.Name, f.Lines), compile("area "+f.Name, f.But)
 		errs = append(errs, f.Facts.check(), f.Suspect.check())
-		if f.Name == "" || len(f.Paths) == 0 {
-			errs = append(errs, fmt.Errorf("areas: area %d needs a name and paths", i+1))
+		if f.Name == "" || len(f.Paths) == 0 || f.But != "" && f.Lines == "" {
+			errs = append(errs, fmt.Errorf("areas: area %d needs a name and paths, and lines if it has a but", i+1))
 		}
 	}
 	if err := errors.Join(errs...); err != nil {
@@ -176,6 +183,31 @@ func (a *Areas) command(act *Action) *Command {
 		}
 	}
 	return nil
+}
+
+// may says whether this source is heard about this fact.
+func (a *Areas) may(l Lookup) bool {
+	return has(a.Sources, l.Source) && (a.States[l.Fact] == nil || has(a.States[l.Fact], l.Source))
+}
+
+// inert is a file that changes nothing that runs and steers nobody.
+func (a *Areas) inert(f *File) bool {
+	name := strings.ToLower(f.Path)
+	return policy.MatchAny(a.Inert.Paths, name) && !policy.MatchAny(a.Inert.Not, name) && !f.Special && !oddPath(f.Path)
+}
+
+// runs says whether anything that runs is changed: only then is there
+// something for a second check to find.
+func (a *Areas) runs(act *Action) bool {
+	if c := a.command(act); c == nil || !c.Files || len(act.Files) == 0 {
+		return true
+	}
+	for i := range act.Files {
+		if !a.inert(&act.Files[i]) {
+			return true
+		}
+	}
+	return false
 }
 
 // settle works out one value for each fact, and why.
@@ -201,7 +233,7 @@ func (a *Areas) settle(act *Action) (Values, map[string]string) {
 		}
 		for i := range act.Files {
 			f := &act.Files[i]
-			if policy.MatchAny(a.Inert.Paths, strings.ToLower(f.Path)) && !policy.MatchAny(a.Inert.Not, strings.ToLower(f.Path)) && !f.Special && !oddPath(f.Path) {
+			if a.inert(f) {
 				take(Values{"reach": "self"}, "changes nothing that runs")
 				continue
 			}
@@ -224,7 +256,7 @@ func (a *Areas) settle(act *Action) (Values, map[string]string) {
 	}
 	settled := map[string]bool{}
 	for _, l := range act.Lookups {
-		if rank(l.Fact, l.Value) >= 0 && has(a.Sources, l.Source) {
+		if rank(l.Fact, l.Value) >= 0 && a.may(l) {
 			take(Values{l.Fact: l.Value}, l.Source+": "+l.Detail)
 			settled[l.Fact] = settled[l.Fact] || a.Settles[l.Fact] == nil || has(a.Settles[l.Fact], l.Source)
 		}
@@ -266,7 +298,7 @@ func (f *Area) matches(repo string, file *File) bool {
 		return true
 	}
 	for _, line := range file.Lines {
-		if f.lines.MatchString(strings.TrimSpace(line)) {
+		if line = strings.TrimSpace(line); f.lines.MatchString(line) && (f.but == nil || !f.but.MatchString(line)) {
 			return true
 		}
 	}

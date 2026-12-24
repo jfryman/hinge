@@ -40,6 +40,7 @@ type question struct {
 // found is what a lookup program answers.
 type found struct {
 	Place    string           `json:"place"`
+	Day      *int             `json:"day"` // others there in the last 24 hours; only from a program that speaks for the ledger
 	Count    int              `json:"count"`
 	Authors  []string         `json:"authors"`
 	Files    []score.File     `json:"files"`
@@ -57,6 +58,8 @@ type answer struct {
 	Proof string   `json:"proof"`
 	Kinds []string `json:"kinds"`
 	Opens []string `json:"opens"`
+	// Explain is there with --explain only, for a log that people read.
+	Explain *score.Result `json:"explain,omitempty"`
 }
 
 const lookupTime = 45 * time.Second
@@ -66,6 +69,7 @@ func runScore(ctx context.Context, args []string, env Env) error {
 	fs.SetOutput(env.Stderr)
 	bookPath := fs.String("book", "", "rule book, for --batch; else the text comes with the question")
 	areasPath := fs.String("areas", "", "what places and commands mean")
+	explain := fs.Bool("explain", false, "add the facts, the points and what each part of the risk has and needs")
 	batch := fs.Bool("batch", false, "score recorded actions, one JSON object a line, oldest first")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -112,8 +116,15 @@ func runScore(ctx context.Context, args []string, env Env) error {
 	act := &score.Action{At: env.Now(), Digest: q.Command.Digest, Class: q.Command.Class, Target: q.Command.Target,
 		Words: strings.Join(q.Command.Argv, " "), Asker: q.Asker.Subject, Owner: q.Asker.Owner}
 	lookup(ctx, areas, q, act, env)
+	if act.Day != nil {
+		act.Lookups = append(act.Lookups, new(score.Ledger).Look(areas, act))
+	}
 	r := score.Evaluate(book, areas, act, env.Now())
-	return json.NewEncoder(env.Stdout).Encode(answer{act.Digest, book.Hash, areas.Hash, env.Now().Unix(), r.Risk, r.Proof, r.Kinds, r.Opens})
+	a := answer{For: act.Digest, Book: book.Hash, Areas: areas.Hash, At: env.Now().Unix(), Risk: r.Risk, Proof: r.Proof, Kinds: r.Kinds, Opens: r.Opens}
+	if *explain {
+		a.Explain = &r
+	}
+	return json.NewEncoder(env.Stdout).Encode(a)
 }
 
 // lookup runs the programs for this class. One that fails, is late or answers
@@ -141,6 +152,9 @@ func lookup(ctx context.Context, areas *score.Areas, q question, act *score.Acti
 			act.Place = f.Place
 		}
 		act.Count += f.Count
+		if f.Day != nil && slices.Contains(p.Sources, "ledger") && (act.Day == nil || *f.Day > *act.Day) {
+			act.Day = f.Day
+		}
 		act.Authors = append(act.Authors, f.Authors...)
 		act.Files = append(act.Files, f.Files...)
 		for _, l := range f.Lookups {

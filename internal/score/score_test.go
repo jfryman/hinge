@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -356,9 +357,13 @@ func TestBookIsStrict(t *testing.T) {
 		"more risk needs less":             swap("risk up to 90 needs proof A", "risk up to 90 needs proof F"),
 		"a line nobody knows":              good + "everything passes\n",
 		"nothing asks":                     swap("risk above asks me\n", ""),
-		"a proof beyond the top":           swap("weight left.copy.restored 1", "weight left.copy.restored -1"),
-		"a proof for a part that is not":   swap("weight left.copy.restored 1", "weight left.data.restored 1"),
-		"a proof that nobody can look up.": swap("weight left.copy.restored 1", "weight left.copy.promised 1"),
+		"a proof beyond the top":           swap("proof copy.restored gives A", "proof copy.restored gives S+"),
+		"a proof for a part that is not":   swap("proof copy.restored gives A", "proof data.restored gives A"),
+		"a proof that nobody can look up.": swap("proof copy.restored gives A", "proof copy.promised gives A"),
+		"a proof twice":                    swap("proof copy.restored gives A\n", "proof copy.restored gives A\nproof copy.restored gives S\n"),
+		"a proof as a weight":              swap("proof copy.restored gives A", "weight left.copy.restored 1"),
+		"no areas":                         regexp.MustCompile(`areas .*\n`).ReplaceAllString(good, ""),
+		"half a hash":                      regexp.MustCompile(`(areas sha256:.{40}).*\n`).ReplaceAllString(good, "$1\n"),
 	} {
 		if _, err := ParseBook(text); err == nil {
 			t.Errorf("%s: taken", name)
@@ -369,13 +374,15 @@ func TestBookIsStrict(t *testing.T) {
 func TestAreasAreStrict(t *testing.T) {
 	good := read(t, "areas.yaml")
 	for name, text := range map[string]string{
-		"a key nobody knows": good + "allow_all: true\n",
-		"no such value":      strings.Replace(good, "reach: app", "reach: tiny", 1),
-		"no sources":         strings.Replace(good, "sources: [forge, render, log, ledger, backups, checks]", "sources: []", 1),
-		"a delete with undo": strings.Replace(good, "destroys: true, facts: {", "destroys: true, facts: {undo: tried, ", 1),
-		"settled by nobody":  strings.Replace(good, "access: [render]", "access: [gossip]", 1),
-		"a lookup for all":   good + "\nlookups: [{class: \"*\", run: [/bin/true]}]\n",
-		"a bad pattern":      strings.Replace(good, "(?i)^kind", "(^kind", 1),
+		"a key nobody knows":  good + "allow_all: true\n",
+		"no such value":       strings.Replace(good, "reach: app", "reach: tiny", 1),
+		"no sources":          strings.Replace(good, "sources: [forge, render, log, ledger, backups, checks]", "sources: []", 1),
+		"a delete with undo":  strings.Replace(good, "destroys: true, facts: {", "destroys: true, facts: {undo: tried, ", 1),
+		"stated by nobody":    strings.Replace(good, "made: [forge, ledger, backups]", "made: [gossip]", 1),
+		"a but without lines": strings.Replace(good, `lines: "^image:", but:`, `but:`, 1),
+		"settled by nobody":   strings.Replace(good, "access: [render]", "access: [gossip]", 1),
+		"a lookup for all":    good + "\nlookups: [{class: \"*\", run: [/bin/true]}]\n",
+		"a bad pattern":       strings.Replace(good, "(?i)^kind", "(^kind", 1),
 	} {
 		if text == good {
 			t.Fatalf("%s: nothing changed", name)
@@ -383,6 +390,74 @@ func TestAreasAreStrict(t *testing.T) {
 		if _, err := ParseAreas([]byte(text)); err == nil {
 			t.Errorf("%s: taken", name)
 		}
+	}
+}
+
+// The letters of the book say what they said as numbers before.
+func TestProofLines(t *testing.T) {
+	b, err := ParseBook(strings.Replace(read(t, "book.txt"), "proof works.week gives S", "proof works.week gives F", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, left := range map[string]int{"copy.two-places": 0, "copy.restored": 1, "copy.second": 2, "copy.fresh": 3, "works.ci": 4, "works.week": 5} {
+		if b.Left[name] != left {
+			t.Errorf("%s: %d rungs below the top, want %d", name, b.Left[name], left)
+		}
+	}
+	all := map[string]bool{"ci": true, "seen": true, "second": true, "day": true, "week": true}
+	if got := b.climb("works", all); got != "A" {
+		t.Errorf("a proof that gives F lifted works to %s", got)
+	}
+}
+
+// Who made a thing is taken from a record only. A person typed the secret, an
+// agent quoted the command in a message, and a search in the log took that for
+// "made in this task".
+func TestMadeOnlyFromARecord(t *testing.T) {
+	b, a := setup(t)
+	x := remove("copy", "agent")
+	x.Lookups = append(said("log", "seen", "often", "size", "few", "busy", "no", "reach", "app", "made", "task"), said("backups", "loses", "copy")...)
+	if r := Evaluate(b, a, x, now); r.Facts["made"] != "unknown" || !has(r.Kinds, "not-yours") {
+		t.Errorf("a line in the log says who made it: %+v", r)
+	}
+	if a.place(x) != "deletes" {
+		t.Error("and it isn't counted with the deletes")
+	}
+	x.Lookups = append(x.Lookups, said("ledger", "made", "task")...)
+	if r := Evaluate(b, a, x, now); r.Facts["made"] != "task" {
+		t.Errorf("a record isn't heard: %+v", r)
+	}
+}
+
+func TestImageFromSomebodyNew(t *testing.T) {
+	b, a := setup(t)
+	for line, access := range map[string]string{"image: registry.example/team/app:1": "none", "image: docker.io/stranger/app:1": "more"} {
+		x := merge("deploy/app.yaml")
+		x.Files[0].Lines = []string{line}
+		if r := Evaluate(b, a, x, now); r.Facts["access"] != access {
+			t.Errorf("%s: access %s", line, r.Facts["access"])
+		}
+	}
+}
+
+func TestOldGreenChecks(t *testing.T) {
+	b, a := setup(t)
+	x := merge("src/a.go")
+	x.Evidence[0].At = now.Add(-8 * day)
+	if r := Evaluate(b, a, x, now); r.Outcome != Prove {
+		t.Errorf("green eight days ago is green: %+v", r)
+	}
+}
+
+func TestRuns(t *testing.T) {
+	b, a := setup(t)
+	for path, runs := range map[string]bool{"docs/a.md": false, "src/a.go": true, "AGENTS.md": true} {
+		if r := Evaluate(b, a, merge(path), now); r.Runs != runs {
+			t.Errorf("%s: runs %v", path, r.Runs)
+		}
+	}
+	if !Evaluate(b, a, merge(), now).Runs {
+		t.Error("nobody knows the files, and nothing runs")
 	}
 }
 
@@ -431,6 +506,11 @@ func TestLedgerForgetsAfterADay(t *testing.T) {
 	if got := l.Look(a, y); got.Value != "few" {
 		t.Errorf("%+v", got)
 	}
+	n := 20
+	if y.Day = &n; l.Look(a, y).Value != "flood" {
+		t.Error("the count of a lookup is not taken")
+	}
+	y.Day = nil
 	y.At, y.Owner = now.Add(time.Hour), "human:bob"
 	if got := l.Look(a, y); got.Value != "few" {
 		t.Errorf("another person's agents are counted in: %+v", got)

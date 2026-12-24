@@ -40,9 +40,10 @@ type glMR struct {
 	WebURL       string     `json:"web_url"`
 	ChangesCount string     `json:"changes_count"`
 	HeadPipeline *struct {
-		ID     int    `json:"id"`
-		SHA    string `json:"sha"`
-		Status string `json:"status"`
+		ID         int        `json:"id"`
+		SHA        string     `json:"sha"`
+		Status     string     `json:"status"`
+		FinishedAt *time.Time `json:"finished_at"`
 	} `json:"head_pipeline"`
 }
 
@@ -124,6 +125,7 @@ func (g *gitlab) Fetch(ctx context.Context, ref Ref, opt Options) (*facts.Change
 		AMode       string `json:"a_mode"`
 		BMode       string `json:"b_mode"`
 	}
+	cut := false
 	plain := func(mode string) bool { return mode == "" || mode == "0" || strings.HasPrefix(mode, "100") }
 	trunc, err := pages(ctx, g.h, mrURL+"/diffs?per_page=100", 30, func(page []glDiff) bool {
 		for _, d := range page {
@@ -139,6 +141,7 @@ func (g *gitlab) Fetch(ctx context.Context, ref Ref, opt Options) (*facts.Change
 			f.Added, f.Removed = patchStats(d.Diff)
 			f.Additions, f.Deletions = len(f.Added), len(f.Removed)
 			f.NoPatch = d.Diff == "" || d.TooLarge || d.Collapsed
+			cut = cut || d.TooLarge || d.Collapsed
 			f.Special = !plain(d.AMode) || !plain(d.BMode)
 			c.Files = append(c.Files, f)
 		}
@@ -150,6 +153,26 @@ func (g *gitlab) Fetch(ctx context.Context, ref Ref, opt Options) (*facts.Change
 	if trunc && c.Incomplete == "" {
 		c.Incomplete = "more than 3000 changed files"
 	}
+	if cut {
+		// The list folds long diffs away; asked for the raw ones, it has them.
+		var whole struct {
+			Changes []glDiff `json:"changes"`
+		}
+		if _, err := g.h.get(ctx, mrURL+"/changes?access_raw_diffs=true", &whole); err != nil {
+			return nil, err
+		}
+		long := map[string]glDiff{}
+		for _, d := range whole.Changes {
+			long[d.NewPath] = d
+		}
+		for i := range c.Files {
+			f := &c.Files[i]
+			if d, ok := long[f.Path]; f.NoPatch && ok && d.Diff != "" && !d.TooLarge && !d.Collapsed {
+				f.Added, f.Removed = patchStats(d.Diff)
+				f.Additions, f.Deletions, f.NoPatch = len(f.Added), len(f.Removed), false
+			}
+		}
+	}
 
 	// CI: every status on the head commit (pipeline jobs and external
 	// statuses), newest per name.
@@ -157,6 +180,8 @@ func (g *gitlab) Fetch(ctx context.Context, ref Ref, opt Options) (*facts.Change
 		ID     int    `json:"id"`
 		Name   string `json:"name"`
 		Status string `json:"status"`
+
+		FinishedAt *time.Time `json:"finished_at"`
 	}
 	if mr.SHA != "" {
 		latest := map[string]glCommitStatus{}
@@ -174,6 +199,9 @@ func (g *gitlab) Fetch(ctx context.Context, ref Ref, opt Options) (*facts.Change
 		}
 		for _, s := range latest {
 			c.CI.Checks = append(c.CI.Checks, facts.Check{Name: s.Name, Status: glStatus(s.Status)})
+			if s.FinishedAt != nil && s.FinishedAt.After(c.CI.At) {
+				c.CI.At = *s.FinishedAt
+			}
 		}
 		sort.Slice(c.CI.Checks, func(i, j int) bool { return c.CI.Checks[i].Name < c.CI.Checks[j].Name })
 	}
@@ -183,6 +211,9 @@ func (g *gitlab) Fetch(ctx context.Context, ref Ref, opt Options) (*facts.Change
 		// The pipeline's own verdict wins over the roll-up (allowed-to-fail jobs).
 		if s := glStatus(hp.Status); s != "skipped" {
 			c.CI.Status = s
+		}
+		if hp.FinishedAt != nil {
+			c.CI.At = *hp.FinishedAt
 		}
 	}
 

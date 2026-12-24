@@ -1,6 +1,9 @@
 package score
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 // Ledger counts what was let through in the last 24 hours, by the person who
 // answers for the agents and not by agent: handing a job to fifty helpers, or
@@ -22,7 +25,7 @@ type past struct {
 func (a *Areas) place(act *Action) string {
 	if c := a.command(act); c != nil && c.Destroys {
 		for _, l := range act.Lookups {
-			if l.Fact == "made" && l.Value == "task" && has(a.Sources, l.Source) {
+			if l.Fact == "made" && l.Value == "task" && a.may(l) {
 				return ""
 			}
 		}
@@ -35,6 +38,9 @@ func (a *Areas) place(act *Action) string {
 // place within a day.
 func (l *Ledger) Look(a *Areas, act *Action) Lookup {
 	n, place := max(1, act.Count), a.place(act)
+	if act.Day != nil { // counted by a lookup, from a record that outlives this run
+		return a.size(n+max(0, *act.Day), act.Place)
+	}
 	if place == "" { // nothing there runs, so nothing adds up
 		return Lookup{Fact: "size", Value: "few", Source: "ledger", Detail: "not counted"}
 	}
@@ -43,13 +49,17 @@ func (l *Ledger) Look(a *Areas, act *Action) Lookup {
 			n += p.n
 		}
 	}
+	return a.size(n, place)
+}
+
+func (a *Areas) size(n int, place string) Lookup {
 	value := "few"
 	if n > a.Day.Flood {
 		value = "flood"
 	} else if n > a.Day.Many {
 		value = "many"
 	}
-	return Lookup{Fact: "size", Value: value, Source: "ledger", Detail: place}
+	return Lookup{Fact: "size", Value: value, Source: "ledger", Detail: fmt.Sprintf("%d in 24 hours: %s", n, place)}
 }
 
 // Add writes down an action that ran.

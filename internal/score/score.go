@@ -41,6 +41,7 @@ type Result struct {
 	Minutes int      `json:"minutes"` // work for all of Opens, a rough guess
 	Days    int      `json:"days"`    // time that has to pass
 	Book    string   `json:"book"`
+	Runs    bool     `json:"runs"` // it changes something that runs, so a second check has something to look at
 }
 
 // Evaluate scores one action. now is used for the age of evidence only.
@@ -52,7 +53,7 @@ func Evaluate(b *Book, a *Areas, act *Action, now time.Time) Result {
 	v, why := a.settle(act)
 	shown := shown(a, act, now)
 	r := measure(b, v, shown)
-	r.ID, r.Book, r.Facts = act.ID, b.Hash, v
+	r.ID, r.Book, r.Facts, r.Runs = act.ID, b.Hash, v, a.runs(act)
 	for _, f := range facts {
 		if n := b.Points[f.name+"."+v[f.name]]; n > 0 {
 			r.Why = append(r.Why, fmt.Sprintf("+%d %s %s (%s)", n, f.name, v[f.name], why[f.name]))

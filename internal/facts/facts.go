@@ -63,9 +63,10 @@ const (
 
 // CI is the pipeline/check state for the head commit, read from the forge.
 type CI struct {
-	Status string  `json:"status"`
-	SHA    string  `json:"sha,omitempty"` // commit the status belongs to
-	Checks []Check `json:"checks,omitempty"`
+	Status string    `json:"status"`
+	SHA    string    `json:"sha,omitempty"` // commit the status belongs to
+	Checks []Check   `json:"checks,omitempty"`
+	At     time.Time `json:"at,omitzero"` // when the last of them ended; zero if the forge doesn't say
 }
 
 // Check is one job or check run.

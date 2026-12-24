@@ -86,7 +86,11 @@ func fromForge(c *facts.Change, digest, commit string, now time.Time) found {
 		if own || tests < 0 {
 			name = "own-checks"
 		}
-		f.Evidence = append(f.Evidence, score.Evidence{Name: name, For: digest, Source: "checks", At: now})
+		at := c.CI.At // when they ended, so that old ones go stale
+		if at.IsZero() {
+			at = now
+		}
+		f.Evidence = append(f.Evidence, score.Evidence{Name: name, For: digest, Source: "checks", At: at})
 	}
 	return f
 }

@@ -56,6 +56,9 @@ func TestLookupFromForge(t *testing.T) {
 	}, "abc"); f.Evidence[0].Name != "ci" {
 		t.Error("more tests than before is no reason to doubt them")
 	}
+	if f := get(func(c *facts.Change) { c.CI.At = time.Unix(-1000, 0) }, "abc"); f.Evidence[0].At != time.Unix(-1000, 0) {
+		t.Error("green checks are as new as the question")
+	}
 	if f := get(func(c *facts.Change) { c.Files[0].Special = true }, "abc"); !f.Files[0].Special {
 		t.Error("a link looks like a file")
 	}

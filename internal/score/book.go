@@ -31,9 +31,9 @@ type Book struct {
 	Steps   []Step            // by risk, lowest first; above the last one the owner is asked
 	Kinds   map[string]string // a grade, or AsksMe
 	Points  map[string]int    // "undo.none" -> 30
-	Left    map[string]int    // "copy.restored" -> 1: rungs left to the top once this was shown
+	Left    map[string]int    // "copy.restored" -> 1: rungs left to the top once this was shown (A is 1 below S)
 	Hash    string
-	Areas   string // hash of the areas file it was signed with, "" if it names none
+	Areas   string // sha256 of the bytes of the areas file it was signed with
 	Version int
 }
 
@@ -47,6 +47,7 @@ var (
 	reStep   = regexp.MustCompile(`^risk up to (\d{1,3}) needs proof ([FDCBAS])$`)
 	reKind   = regexp.MustCompile(`^kind ([a-z][a-z-]*) (?:needs proof ([FDCBAS])|(asks me))$`)
 	reWeight = regexp.MustCompile(`^weight ([a-z][a-z0-9.-]*) (-?\d{1,3})$`)
+	reProof  = regexp.MustCompile(`^proof ([a-z][a-z0-9.-]*) gives ([FDCBAS])$`)
 	reAreas  = regexp.MustCompile(`^areas sha256:([0-9a-f]{64})$`)
 	reHead   = regexp.MustCompile(`^rule book (\d{1,4})$`)
 	reOther  = regexp.MustCompile(`^(follows|owner|from|until|risk above asks me$|autonomous agents|directed agents|rule |  )`)
@@ -75,6 +76,10 @@ func ParseBook(text string) (*Book, error) {
 			if err := b.weight(m[1], n); err != nil {
 				bad("line %d: %w", i+1, err)
 			}
+		} else if m := reProof.FindStringSubmatch(line); m != nil {
+			if err := b.proof(m[1], m[2]); err != nil {
+				bad("line %d: %w", i+1, err)
+			}
 		} else if m := reHead.FindStringSubmatch(line); m != nil {
 			b.Version, _ = strconv.Atoi(m[1])
 		} else if m := reAreas.FindStringSubmatch(line); m != nil {
@@ -89,6 +94,9 @@ func ParseBook(text string) (*Book, error) {
 	}
 	if len(b.Steps) == 0 || !above {
 		bad("it does not say which risk needs which proof")
+	}
+	if b.Areas == "" {
+		bad("it does not name the areas that it was signed with: they say what each place is, so whoever swaps them lowers any risk")
 	}
 	for i, s := range b.Steps {
 		if s.UpTo > 100 || i > 0 && (s.UpTo <= b.Steps[i-1].UpTo || gradeRank(s.Grade) < gradeRank(b.Steps[i-1].Grade)) {
@@ -124,27 +132,35 @@ func ParseBook(text string) (*Book, error) {
 // Fits says whether the book was signed with these areas. They say what each
 // place and command is, so whoever edits them can lower a score.
 func (b *Book) Fits(a *Areas) error {
-	if b.Areas != "" && b.Areas != a.Hash {
-		return errors.New("the areas are not the ones that the book names")
+	if b.Areas != a.Hash {
+		return fmt.Errorf("the areas are not the ones that the book names: these are sha256:%s, the book names sha256:%s", a.Hash, b.Areas)
 	}
 	return nil
 }
 
 func (b *Book) weight(name string, n int) error {
-	into, key := b.Points, name
-	if rest, ok := strings.CutPrefix(name, "left."); ok {
-		into, key = b.Left, rest
-		part, what, _ := strings.Cut(rest, ".")
-		if _, known := evidence[what]; !known || !has(parts, part) || n < 0 || n >= len(Grades) {
-			return fmt.Errorf("no such proof, or not 0 to %d: %s", len(Grades)-1, name)
-		}
-	} else if f, v, _ := strings.Cut(name, "."); rank(f, v) < 0 || n < 0 {
+	if rest, old := strings.CutPrefix(name, "left."); old {
+		return fmt.Errorf("how good a proof is has a line of its own: proof %s gives A", rest)
+	}
+	if f, v, _ := strings.Cut(name, "."); rank(f, v) < 0 || n < 0 {
 		return fmt.Errorf("no such fact, or below 0: %s", name)
 	}
-	if _, twice := into[key]; twice {
+	if _, twice := b.Points[name]; twice {
 		return fmt.Errorf("%s is there twice", name)
 	}
-	into[key] = n
+	b.Points[name] = n
+	return nil
+}
+
+func (b *Book) proof(name, grade string) error {
+	part, what, _ := strings.Cut(name, ".")
+	if _, known := evidence[what]; !known || !has(parts, part) {
+		return fmt.Errorf("no such proof: %s", name)
+	}
+	if _, twice := b.Left[name]; twice {
+		return fmt.Errorf("the proof %s is there twice", name)
+	}
+	b.Left[name] = len(Grades) - 1 - gradeRank(grade)
 	return nil
 }
 

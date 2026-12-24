@@ -3,9 +3,12 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +22,12 @@ func ask(t *testing.T, areas string, extra map[string]any) (answer, string, int)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The book was signed with these areas, unless a test says otherwise.
+	raw, err := os.ReadFile(areas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	book = []byte(regexp.MustCompile(`(?m)^areas .*$`).ReplaceAllString(string(book), fmt.Sprintf("areas sha256:%x", sha256.Sum256(raw))))
 	q := map[string]any{"command": map[string]any{"class": "file.delete", "target": "host/data", "argv": []string{"rm", "x"}, "digest": "d1"},
 		"asker": map[string]any{"subject": "agent:helper", "owner": "human:alice"}, "text": string(book)}
 	for k, v := range extra {
@@ -63,17 +72,33 @@ func exampleText(t *testing.T) string {
 
 func TestScoreTakesTheAreasOfTheBook(t *testing.T) {
 	first, _, _ := ask(t, exampleAreas, nil)
-	named := strings.Replace(exampleText(t), "owner ", "areas sha256:"+first.Areas+"\nowner ", 1)
-	if a, errs, code := ask(t, exampleAreas, map[string]any{"text": named}); code != 0 || a.Areas != first.Areas {
+	raw, _ := os.ReadFile(exampleAreas)
+	named := exampleText(t) // as it is in the repository
+	if a, errs, code := ask(t, exampleAreas, map[string]any{"text": named}); code != 0 || a.Areas != first.Areas || a.Areas != fmt.Sprintf("%x", sha256.Sum256(raw)) {
 		t.Errorf("exit %d: %s", code, errs)
 	}
-	raw, _ := os.ReadFile(exampleAreas)
 	other := filepath.Join(t.TempDir(), "areas.yaml")
 	if err := os.WriteFile(other, []byte(strings.Replace(string(raw), "destroys: true, ", "", 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if a, errs, code := ask(t, other, map[string]any{"text": named}); code != ExitError || a.For != "" || !strings.Contains(errs, "not the ones that the book names") {
+		t.Errorf("one edited line of the areas, and the book took it: %d %s", code, errs)
+	}
+	// The same bytes, and only those: a comment or a line end more is another file.
+	if err := os.WriteFile(other, append(raw, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if _, _, code := ask(t, other, map[string]any{"text": named}); code != ExitError {
-		t.Error("one edited line of the areas, and the book took it")
+		t.Error("another file with the same meaning")
+	}
+	// The back-test holds to it too.
+	book := filepath.Join(t.TempDir(), "book.txt")
+	if err := os.WriteFile(book, []byte(named), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errs bytes.Buffer
+	if code := Run(context.Background(), []string{"score", "--batch", "--book", book, "--areas", other}, Env{Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errs}); code != ExitError {
+		t.Error("--batch took other areas")
 	}
 }
 
@@ -102,7 +127,7 @@ func TestScoreTakesNoWordOfTheAsker(t *testing.T) {
 }
 
 func TestScoreLookups(t *testing.T) {
-	good := `cat >/dev/null; echo '{"lookups":[{"fact":"loses","value":"remade","source":"backups"},{"fact":"made","value":"task","source":"log"},{"fact":"reach","value":"self","source":"log"},{"fact":"seen","value":"often","source":"log"},{"fact":"size","value":"few","source":"ledger"},{"fact":"busy","value":"no","source":"log"}]}'`
+	good := `cat >/dev/null; echo '{"lookups":[{"fact":"loses","value":"remade","source":"backups"},{"fact":"made","value":"task","source":"ledger"},{"fact":"reach","value":"self","source":"log"},{"fact":"seen","value":"often","source":"log"},{"fact":"size","value":"few","source":"ledger"},{"fact":"busy","value":"no","source":"log"}]}'`
 	if a, _, _ := ask(t, withLookup(t, good), nil); a.Risk != 10 {
 		t.Errorf("a lookup that knows everything: %+v", a)
 	}
@@ -113,12 +138,36 @@ func TestScoreLookups(t *testing.T) {
 	}
 }
 
+func TestDayAndExplain(t *testing.T) {
+	day := func(sources, n string) answer {
+		areas := withLookup(t, `cat >/dev/null; echo '{"day":`+n+`,"lookups":[{"fact":"loses","value":"remade","source":"backups"},{"fact":"made","value":"task","source":"ledger"},{"fact":"reach","value":"self","source":"log"},{"fact":"seen","value":"often","source":"log"},{"fact":"busy","value":"no","source":"log"}]}'`)
+		raw, _ := os.ReadFile(areas)
+		os.WriteFile(areas, []byte(strings.Replace(string(raw), "sources: [log, ledger, backups]}", "sources: "+sources+"}", 1)), 0o600)
+		a, _, _ := ask(t, areas, nil)
+		return a
+	}
+	if few, flood, other := day("[log, ledger, backups]", "0"), day("[log, ledger, backups]", "20"), day("[log, backups]", "0"); few.Risk != 10 || flood.Risk != 35 || other.Risk != 55 {
+		t.Errorf("the count of the day: few %d, flood %d, from a program that is no ledger %d", few.Risk, flood.Risk, other.Risk)
+	}
+	if a, _, _ := ask(t, exampleAreas, nil); a.Explain != nil {
+		t.Error("a checker gets more than it asked for")
+	}
+	var out, errs bytes.Buffer
+	in, _ := json.Marshal(map[string]any{"command": map[string]any{"class": "file.delete", "target": "x", "digest": "d1"}, "text": exampleText(t)})
+	Run(context.Background(), []string{"score", "--explain", "--areas", exampleAreas}, Env{Stdin: bytes.NewReader(in), Stdout: &out, Stderr: &errs, Now: time.Now})
+	var a answer
+	if json.Unmarshal(out.Bytes(), &a); a.Explain == nil || a.Explain.Facts["loses"] != "last" || a.Explain.Risk != a.Risk {
+		t.Errorf("no explanation: %s %s", out.String(), errs.String())
+	}
+}
+
 func TestScoreRefuses(t *testing.T) {
 	for name, extra := range map[string]map[string]any{
 		"another book":                     {"book": "sha256:" + strings.Repeat("0", 64)},
 		"no book":                          {"text": ""},
 		"a changed book":                   {"text": "rule book 1\n"},
-		"areas that the book doesn't name": {"text": strings.Replace(exampleText(t), "owner ", "areas sha256:"+strings.Repeat("0", 64)+"\nowner ", 1)},
+		"areas that the book doesn't name": {"text": regexp.MustCompile(`areas sha256:\w+`).ReplaceAllString(exampleText(t), "areas sha256:"+strings.Repeat("0", 64))},
+		"a book that names no areas":       {"text": regexp.MustCompile(`areas .*\n`).ReplaceAllString(exampleText(t), "")},
 		"no digest":                        {"command": map[string]any{"class": "file.delete", "target": "x"}},
 	} {
 		if _, _, code := ask(t, exampleAreas, extra); code != ExitError {
