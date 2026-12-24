@@ -3,7 +3,7 @@ follows nothing
 owner human:alice
 from 2026-01-01
 until 2026-02-01
-areas sha256:27b52b09ded0c84200f964718950c39819493cd6b0abff2ef4d670a32b6a15f2
+areas sha256:415a5c169b363881bc5534eb45d75da8806bd009992c6f4e3893acc5c733b01a
 
 risk up to 10 needs proof F
 risk up to 30 needs proof D

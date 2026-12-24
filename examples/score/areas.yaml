@@ -21,7 +21,7 @@ files:      # all that match, the worst value of each fact counts
   - {name: the app, paths: ["src/**", "deploy/**"], facts: {reach: app}}
   - {name: logins, paths: ["auth/**"], facts: {reach: all, access: more}}
   - {name: this gate, paths: ["gate/**"], facts: {reach: all, access: judge}}
-  - {name: an image from somebody new, paths: ["deploy/**"], lines: "^image:", but: "^image: registry\\.example/team/", facts: {access: more}}
+  - {name: an image from somebody new, paths: ["deploy/**"], lines: "^image:", suspect: {access: more}}
   - {name: rights in the text, paths: ["deploy/**"], lines: "(?i)^kind: clusterrole|privileged", suspect: {access: more}}
 
 # lookups:  # programs that find out the rest; command and asker as JSON on stdin, {place, day, count, authors, files, lookups, evidence} on stdout

@@ -70,7 +70,6 @@ type Area struct {
 	Paths []string `yaml:"paths"`
 	Not   []string `yaml:"not"`
 	Lines string   `yaml:"lines"` // regexp: only if a line that differs matches
-	But   string   `yaml:"but"`   // regexp: a line that matches this too doesn't count
 	Gone  bool     `yaml:"gone"`  // only if the file is deleted
 	Facts Values   `yaml:"facts"`
 	// Suspect values count until a lookup has settled that fact, and then the
@@ -78,7 +77,7 @@ type Area struct {
 	// somebody who has rendered it.
 	Suspect Values `yaml:"suspect"`
 
-	lines, but *regexp.Regexp
+	lines *regexp.Regexp
 }
 
 // Limits for the ledger: how many in 24 hours are many, and a flood.
@@ -163,10 +162,10 @@ func ParseAreas(raw []byte) (*Areas, error) {
 	for i := range a.Files {
 		f := &a.Files[i]
 		small(f.Paths, f.Not)
-		f.lines, f.but = compile("area "+f.Name, f.Lines), compile("area "+f.Name, f.But)
+		f.lines = compile("area "+f.Name, f.Lines)
 		errs = append(errs, f.Facts.check(), f.Suspect.check())
-		if f.Name == "" || len(f.Paths) == 0 || f.But != "" && f.Lines == "" {
-			errs = append(errs, fmt.Errorf("areas: area %d needs a name and paths, and lines if it has a but", i+1))
+		if f.Name == "" || len(f.Paths) == 0 {
+			errs = append(errs, fmt.Errorf("areas: area %d needs a name and paths", i+1))
 		}
 	}
 	if err := errors.Join(errs...); err != nil {
@@ -298,7 +297,7 @@ func (f *Area) matches(repo string, file *File) bool {
 		return true
 	}
 	for _, line := range file.Lines {
-		if line = strings.TrimSpace(line); f.lines.MatchString(line) && (f.but == nil || !f.but.MatchString(line)) {
+		if f.lines.MatchString(strings.TrimSpace(line)) {
 			return true
 		}
 	}

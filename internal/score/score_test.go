@@ -374,15 +374,14 @@ func TestBookIsStrict(t *testing.T) {
 func TestAreasAreStrict(t *testing.T) {
 	good := read(t, "areas.yaml")
 	for name, text := range map[string]string{
-		"a key nobody knows":  good + "allow_all: true\n",
-		"no such value":       strings.Replace(good, "reach: app", "reach: tiny", 1),
-		"no sources":          strings.Replace(good, "sources: [forge, render, log, ledger, backups, checks]", "sources: []", 1),
-		"a delete with undo":  strings.Replace(good, "destroys: true, facts: {", "destroys: true, facts: {undo: tried, ", 1),
-		"stated by nobody":    strings.Replace(good, "made: [forge, ledger, backups]", "made: [gossip]", 1),
-		"a but without lines": strings.Replace(good, `lines: "^image:", but:`, `but:`, 1),
-		"settled by nobody":   strings.Replace(good, "access: [render]", "access: [gossip]", 1),
-		"a lookup for all":    good + "\nlookups: [{class: \"*\", run: [/bin/true]}]\n",
-		"a bad pattern":       strings.Replace(good, "(?i)^kind", "(^kind", 1),
+		"a key nobody knows": good + "allow_all: true\n",
+		"no such value":      strings.Replace(good, "reach: app", "reach: tiny", 1),
+		"no sources":         strings.Replace(good, "sources: [forge, render, log, ledger, backups, checks]", "sources: []", 1),
+		"a delete with undo": strings.Replace(good, "destroys: true, facts: {", "destroys: true, facts: {undo: tried, ", 1),
+		"stated by nobody":   strings.Replace(good, "made: [forge, ledger, backups]", "made: [gossip]", 1),
+		"settled by nobody":  strings.Replace(good, "access: [render]", "access: [gossip]", 1),
+		"a lookup for all":   good + "\nlookups: [{class: \"*\", run: [/bin/true]}]\n",
+		"a bad pattern":      strings.Replace(good, "(?i)^kind", "(^kind", 1),
 	} {
 		if text == good {
 			t.Fatalf("%s: nothing changed", name)
@@ -429,14 +428,18 @@ func TestMadeOnlyFromARecord(t *testing.T) {
 	}
 }
 
+// An image is a program from somebody. Whether that is somebody new, only a
+// look at what ran before can say.
 func TestImageFromSomebodyNew(t *testing.T) {
 	b, a := setup(t)
-	for line, access := range map[string]string{"image: registry.example/team/app:1": "none", "image: docker.io/stranger/app:1": "more"} {
-		x := merge("deploy/app.yaml")
-		x.Files[0].Lines = []string{line}
-		if r := Evaluate(b, a, x, now); r.Facts["access"] != access {
-			t.Errorf("%s: access %s", line, r.Facts["access"])
-		}
+	x := merge("deploy/app.yaml")
+	x.Files[0].Lines = []string{"image: docker.io/stranger/app:1"}
+	if r := Evaluate(b, a, x, now); r.Facts["access"] != "more" {
+		t.Errorf("nobody has looked, and access is %s", r.Facts["access"])
+	}
+	x.Lookups = append(x.Lookups, said("render", "access", "none")...)
+	if r := Evaluate(b, a, x, now); r.Facts["access"] != "none" {
+		t.Errorf("the render knows them, and access is %s", r.Facts["access"])
 	}
 }
 
