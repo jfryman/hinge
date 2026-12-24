@@ -181,18 +181,50 @@ with trusted files and the real clock. See TestReplacement for a passing
 Action. Class replacement, count one, target the service, digest the exact
 plan (lowercase SHA256 hex). Use a matching command in areas, no argv,
 files or free evidence. Use ordinary trusted lookups for all facts, including
-ledger size. Configure checkers and replacement_key (hex Ed25519 public
-key) in areas before pinning its hash. No key or checker means no pass.
+ledger size. `replacement_key` is a hex Ed25519 public key. No key or
+checker means no pass.
 
-Only an independent recorder may sign: Go json.Marshal of the typed
-Action with replacement.Signature nil, then set Signature (base64 in JSON).
-The recorder must independently fetch the immutable pre-build card, build
-provenance (all authors, canonical model identities), exact scope and
-plan, ledger, results and authenticated reviewer decision. Compare integer
-metrics in fixed units: min means at least the old result, max at most.
-Record is a distinct SHA256 hex of each archived observation. A recorder
-that signs submitted claims, aliases models, omits rows or accepts stale
-state defeats the design. No signing service ships here.
+**What the areas must say first** (their hash is in the signed book, so the
+builder can't change it): `replacement_key`, `checkers`, `swaps` (for each kind
+of target the rows that no scorecard may lack, each `min` or `max`) and
+`models` (all names of each model). A kind, a row or a name that isn't there
+is a no.
+
+```yaml
+swaps:
+  - {target: "shop/**", rows: {orders: min, errors: max}}
+models: {one: [vendor/one, one-20260101], two: [vendor/two]}
+```
+
+**The recorder signs twice**, with Ed25519, base64 in JSON. `hinge score
+--replacement --to-sign card|snapshot` prints the exact bytes, so it needs no Go.
+
+1. `CardSignature`, before the new one is there: target, old, new, time and
+   the card. The values are what the recorder itself measured on the old one,
+   with its own clock. Lowered, dated back or taken from another service, the
+   card no longer fits its signature.
+2. `Signature`, last: the whole action.
+
+Every observation names what it was seen on (`Of`): the restore the target, the
+way back the old one, the alarm the new one, the review the digest of the plan.
+Old and new are plain small names, one spelling for one place.
+
+The recorder fetches itself, and never takes from the builder: the build's
+authors and models, the plan, the ledger, the results and the checker's
+decision, each from the system that made it. Integers in fixed units.
+Record is a distinct SHA256 hex of each archived observation.
+
+**What the gate can't see** (`TestReplacementBelievesTheRecorder`): a bar that
+was low from the start, a false build time, one machine under two names, an
+author left out, a delete in the plan that nobody mentioned. There it believes
+the signature. A recorder that signs what it is handed is no recorder. No
+signing service ships here.
+
+A no names the missing proof and nothing else. Proof counts toward the book as
+`exact`, `restored`, `second`, `rehearsed` (the way back) and `read-back` (the
+comparison), not as `parked`: that is a week, this is five minutes. So a
+thing that guards people (`safety: guard`) can't pass by this road, since the
+book wants a test twin too, and the answer says "not by this road".
 
 On a sealed rehearsal, verify exclusive fencing throughout and observe
 the old instance off but startable and only the successor writing. Never

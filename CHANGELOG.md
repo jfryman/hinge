@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `hinge score --replacement`: the scorecard has a signature of its own, from
+  before the build; the areas name the rows each kind must have (`swaps`) and
+  all names of a model (`models`); every observation says what it was seen on;
+  a no names only what is missing; five minutes parked no longer count as the
+  week of `parked`. `--to-sign card|snapshot` prints what a recorder signs.
 - `hinge score`: reads `proof <part>.<evidence> gives A` in place of
   `weight left...`; a book has to name its areas file by hash; `states` in the
   areas says who alone may state a fact; `day` from a lookup; `--explain`; green

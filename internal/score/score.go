@@ -54,12 +54,13 @@ func Evaluate(b *Book, a *Areas, act *Action, now time.Time) Result {
 	v, why := a.settle(act)
 	shown := shown(a, act, now)
 	var gaps []string
-	if act.Class == "replacement" || act.Swap != nil {
+	swap := act.Class == "replacement" || act.Swap != nil
+	if swap {
 		shown, gaps = a.replacement(act, v, now)
 	}
 	// A merge says by its files which things of others it touches. That it works
 	// is another matter, so it counts for this one part only.
-	if act.Swap == nil && act.Class != "replacement" && c.Files && len(act.Files) > 0 && v["unread"] == "no" {
+	if !swap && c.Files && len(act.Files) > 0 && v["unread"] == "no" {
 		shown["other.exact"] = true
 	}
 	r := measure(b, v, shown)
@@ -70,7 +71,7 @@ func Evaluate(b *Book, a *Areas, act *Action, now time.Time) Result {
 		}
 	}
 	sort.SliceStable(r.Why, func(i, j int) bool { return points(r.Why[i]) > points(r.Why[j]) })
-	if r.Outcome == Prove || r.Outcome == Ask {
+	if !swap && (r.Outcome == Prove || r.Outcome == Ask) {
 		ways(b, v, shown, c, &r)
 	}
 	if act.Swap != nil && !act.Swap.Restore.At.IsZero() {
@@ -80,9 +81,13 @@ func Evaluate(b *Book, a *Areas, act *Action, now time.Time) Result {
 	if len(gaps) > 0 {
 		r.Outcome = Prove
 		r.Proof = "F"
-		r.Opens = append(gaps, r.Opens...)
-	} else if act.Class == "replacement" && (r.Outcome == Ask || r.Outcome == Prove) {
-		r.Opens = append(r.Opens, "meet ordinary book requirements too; see parts")
+		r.Opens = gaps // these and no others: free evidence is refused here, so to ask for it would be an errand
+	} else if swap && (r.Outcome == Ask || r.Outcome == Prove) {
+		for _, p := range r.Parts {
+			if gradeRank(p.Has) < gradeRank(p.Needs) {
+				r.Opens = append(r.Opens, fmt.Sprintf("not by this road: %s needs %s, a replacement proves %s", p.Name, p.Needs, p.Has))
+			}
+		}
 	}
 	return r
 }

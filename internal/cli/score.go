@@ -71,11 +71,12 @@ func runScore(ctx context.Context, args []string, env Env) error {
 	areasPath := fs.String("areas", "", "what places and commands mean")
 	explain := fs.Bool("explain", false, "add the facts, the points and what each part of the risk has and needs")
 	swap := fs.Bool("replacement", false, "read one replacement action with --book; shadow only")
+	toSign := fs.String("to-sign", "", "with --replacement: print the bytes a recorder signs, card or snapshot, and no score")
 	batch := fs.Bool("batch", false, "score recorded actions, one JSON object a line, oldest first")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *areasPath == "" || (*batch || *swap) != (*bookPath != "") || (*swap && *batch) {
+	if *areasPath == "" || (*batch || *swap) != (*bookPath != "") || (*swap && *batch) || (*toSign != "" && (!*swap || *toSign != "card" && *toSign != "snapshot")) {
 		return usageError("--areas <file> is required, and --book <file> with --batch or --replacement")
 	}
 	raw, err := os.ReadFile(*areasPath)
@@ -110,6 +111,17 @@ func runScore(ctx context.Context, args []string, env Env) error {
 			}
 			if act.Class != "replacement" || dec.Decode(new(any)) != io.EOF {
 				return errors.New("expected one replacement")
+			}
+			if *toSign != "" {
+				payload := score.SwapPayload
+				if *toSign == "card" {
+					payload = score.CardPayload
+				}
+				raw, err := payload(act)
+				if err == nil {
+					_, err = env.Stdout.Write(raw)
+				}
+				return err
 			}
 			return json.NewEncoder(env.Stdout).Encode(score.Evaluate(book, areas, &act, env.Now()))
 		}

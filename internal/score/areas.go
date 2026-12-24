@@ -20,9 +20,13 @@ import (
 // scores, next to the program: whoever can edit it can lower a score, so an
 // agent must not be able to.
 type Areas struct {
-	ReplacementKey string   `yaml:"replacement_key"`
-	Version        int      `yaml:"version"`
-	Sources        []string `yaml:"sources"` // who may state a fact or evidence
+	ReplacementKey string `yaml:"replacement_key"`
+	// Swaps: which rows the scorecard of a replacement must have. None: no pass.
+	Swaps []Swap `yaml:"swaps"`
+	// Models: all names of each model. A name that isn't here is no model.
+	Models  map[string][]string `yaml:"models"`
+	Version int                 `yaml:"version"`
+	Sources []string            `yaml:"sources"` // who may state a fact or evidence
 	// Settles: for a fact, the sources whose word ends a suspicion. A fact that
 	// isn't here is settled by any source.
 	Settles map[string][]string `yaml:"settles"`
@@ -138,6 +142,26 @@ func ParseAreas(raw []byte) (*Areas, error) {
 			errs = append(errs, fmt.Errorf("areas: lookup %d needs a class, a program and the sources it speaks for", i+1))
 		}
 		known("lookup "+p.Class, p.Sources)
+	}
+	for i, s := range a.Swaps {
+		if s.Target == "" || len(s.Rows) == 0 {
+			errs = append(errs, fmt.Errorf("areas: swap %d needs a target and rows", i+1))
+		}
+		for name, direction := range s.Rows {
+			if name == "" || direction != "min" && direction != "max" {
+				errs = append(errs, fmt.Errorf("areas: swap %s: row %q is min or max", s.Target, name))
+			}
+		}
+	}
+	models := map[string]string{}
+	for family, names := range a.Models {
+		for _, n := range names {
+			n = strings.ToLower(n)
+			if n == "" || n != strings.TrimSpace(n) || models[n] != "" && models[n] != family {
+				errs = append(errs, fmt.Errorf("areas: models: %q is empty, or in two of them", n))
+			}
+			models[n] = family
+		}
 	}
 	// Some machines that read these files don't tell a from A, so paths are
 	// compared in small letters, on both sides.
