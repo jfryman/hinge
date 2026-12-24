@@ -173,3 +173,33 @@ line, oldest first, and fills the ledger as it goes: that is the back-test.
 - Every score names its book, so old scores can be compared with new ones.
 - Never by itself: no weight moves because something went well a few times.
   A good record is evidence (`steady`), and it is one rung.
+
+## Replacement (shadow only)
+
+Run `hinge score --replacement --book book.txt --areas areas.yaml < action.json`
+with trusted files and the real clock. See TestReplacement for a passing
+Action. Class replacement, count one, target the service, digest the exact
+plan (lowercase SHA256 hex). Use a matching command in areas, no argv,
+files or free evidence. Use ordinary trusted lookups for all facts, including
+ledger size. Configure checkers and replacement_key (hex Ed25519 public
+key) in areas before pinning its hash. No key or checker means no pass.
+
+Only an independent recorder may sign: Go json.Marshal of the typed
+Action with replacement.Signature nil, then set Signature (base64 in JSON).
+The recorder must independently fetch the immutable pre-build card, build
+provenance (all authors, canonical model identities), exact scope and
+plan, ledger, results and authenticated reviewer decision. Compare integer
+metrics in fixed units: min means at least the old result, max at most.
+Record is a distinct SHA256 hex of each archived observation. A recorder
+that signs submitted claims, aliases models, omits rows or accepts stale
+state defeats the design. No signing service ships here.
+
+On a sealed rehearsal, verify exclusive fencing throughout and observe
+the old instance off but startable and only the successor writing. Never
+start a second production writer to supply evidence. Observe the alarm at
+the receiver. Review after comparison, rollback, restore and alarm.
+Restore within 30 days; other trials and review within one day, parking
+and snapshot within five minutes. All after build. Inspect outcome, not
+grade alone: prove/ask stop. Ordinary book requirements still apply.
+This is not permission: book validity, ceilings, replay prevention, live
+fencing, preconditions and post-switch readback remain executor duties.

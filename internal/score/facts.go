@@ -206,19 +206,20 @@ type File struct {
 
 // Action is one thing an agent wants to do, with all that was looked up.
 type Action struct {
-	ID       string     `json:"id,omitempty"`
-	At       time.Time  `json:"at"`
-	Digest   string     `json:"digest"`
-	Class    string     `json:"class"`
-	Target   string     `json:"target"`
-	Words    string     `json:"words,omitempty"` // the command line
-	Asker    string     `json:"asker"`
-	Owner    string     `json:"owner"` // the person who answers for the asker
-	Authors  []string   `json:"authors,omitempty"`
-	Place    string     `json:"place,omitempty"` // what is counted together in a day
-	Count    int        `json:"count,omitempty"` // things this one action touches
-	Day      *int       `json:"day,omitempty"`   // how many went before it there in 24 hours, if a lookup counted
-	Files    []File     `json:"files,omitempty"`
-	Lookups  []Lookup   `json:"lookups,omitempty"`
-	Evidence []Evidence `json:"evidence,omitempty"`
+	Swap     *Replacement `json:"replacement,omitempty"`
+	ID       string       `json:"id,omitempty"`
+	At       time.Time    `json:"at"`
+	Digest   string       `json:"digest"`
+	Class    string       `json:"class"`
+	Target   string       `json:"target"`
+	Words    string       `json:"words,omitempty"` // the command line
+	Asker    string       `json:"asker"`
+	Owner    string       `json:"owner"` // the person who answers for the asker
+	Authors  []string     `json:"authors,omitempty"`
+	Place    string       `json:"place,omitempty"` // what is counted together in a day
+	Count    int          `json:"count,omitempty"` // things this one action touches
+	Day      *int         `json:"day,omitempty"`   // how many went before it there in 24 hours, if a lookup counted
+	Files    []File       `json:"files,omitempty"`
+	Lookups  []Lookup     `json:"lookups,omitempty"`
+	Evidence []Evidence   `json:"evidence,omitempty"`
 }

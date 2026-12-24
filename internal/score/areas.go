@@ -20,8 +20,9 @@ import (
 // scores, next to the program: whoever can edit it can lower a score, so an
 // agent must not be able to.
 type Areas struct {
-	Version int      `yaml:"version"`
-	Sources []string `yaml:"sources"` // who may state a fact or evidence
+	ReplacementKey string   `yaml:"replacement_key"`
+	Version        int      `yaml:"version"`
+	Sources        []string `yaml:"sources"` // who may state a fact or evidence
 	// Settles: for a fact, the sources whose word ends a suspicion. A fact that
 	// isn't here is settled by any source.
 	Settles map[string][]string `yaml:"settles"`

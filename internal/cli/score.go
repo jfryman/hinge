@@ -70,12 +70,13 @@ func runScore(ctx context.Context, args []string, env Env) error {
 	bookPath := fs.String("book", "", "rule book, for --batch; else the text comes with the question")
 	areasPath := fs.String("areas", "", "what places and commands mean")
 	explain := fs.Bool("explain", false, "add the facts, the points and what each part of the risk has and needs")
+	swap := fs.Bool("replacement", false, "read one replacement action with --book; shadow only")
 	batch := fs.Bool("batch", false, "score recorded actions, one JSON object a line, oldest first")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *areasPath == "" || *batch != (*bookPath != "") {
-		return usageError("--areas <file> is required, and --book <file> with --batch only")
+	if *areasPath == "" || (*batch || *swap) != (*bookPath != "") || (*swap && *batch) {
+		return usageError("--areas <file> is required, and --book <file> with --batch or --replacement")
 	}
 	raw, err := os.ReadFile(*areasPath)
 	if err != nil {
@@ -88,10 +89,29 @@ func runScore(ctx context.Context, args []string, env Env) error {
 	if env.Stdin == nil {
 		return errors.New("nothing on stdin")
 	}
-	if *batch {
+	if *batch || *swap {
 		text, err := os.ReadFile(*bookPath)
 		if err != nil {
 			return err
+		}
+		if *swap {
+			book, err := score.ParseBook(string(text))
+			if err != nil {
+				return err
+			}
+			if err = book.Fits(areas); err != nil {
+				return err
+			}
+			var act score.Action
+			dec := json.NewDecoder(env.Stdin)
+			dec.DisallowUnknownFields()
+			if err = dec.Decode(&act); err != nil {
+				return err
+			}
+			if act.Class != "replacement" || dec.Decode(new(any)) != io.EOF {
+				return errors.New("expected one replacement")
+			}
+			return json.NewEncoder(env.Stdout).Encode(score.Evaluate(book, areas, &act, env.Now()))
 		}
 		return scoreBatch(string(text), areas, env)
 	}
@@ -189,6 +209,9 @@ func scoreBatch(text string, areas *score.Areas, env Env) error {
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&act); err != nil {
 			return fmt.Errorf("line %d: %w", n, err)
+		}
+		if act.Class == "replacement" {
+			return errors.New("use --replacement with a live clock")
 		}
 		if act.At.Before(last) {
 			return fmt.Errorf("line %d is older than the one before it", n)
