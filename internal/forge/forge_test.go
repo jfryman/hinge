@@ -78,6 +78,8 @@ func TestGitLabFetch(t *testing.T) {
 		mr + "/diffs?page=2": `[{"old_path":"gone.txt","new_path":"gone.txt","deleted_file":true,"diff":"@@ -1 +0,0 @@\n-x\n"}]`,
 		"/api/v4/projects/group%2Fapp/repository/commits/abc/statuses": `[{"id":1,"name":"test","status":"failed"},{"id":2,"name":"test","status":"success"},
 		     {"id":3,"name":"lint","status":"failed"},{"id":4,"name":"plan-bot/plan","status":"success"}]`,
+		"/api/v4/projects/group%2Fapp/pipelines/1/jobs":    `[{"status":"success","started_at":"2026-01-01","runner":{"id":7}}]`,
+		"/api/v4/projects/group%2Fapp/pipelines/1/bridges": `[]`,
 		mr + "/approvals": `{"approved_by":[{"user":{"username":"alice"}}]}`,
 		mr + "/notes":     `[{"body":"Plan: 1 to add, 0 to change, 2 to destroy.","author":{"username":"mallory"}},{"body":"Plan: 1 to add, 0 to change, 0 to destroy.","author":{"username":"plan-bot"}}]`,
 	})
@@ -161,5 +163,39 @@ func TestListMergedAndErrors(t *testing.T) {
 	var v any
 	if _, err := g.get(context.Background(), "https://elsewhere.example/api/v4/x", &v); err == nil {
 		t.Error("a URL outside the API base must be refused, so the token cannot leak to another host")
+	}
+}
+
+func TestGitLabRunnerEvidence(t *testing.T) {
+	const base = "/api/v4/projects/group%2Fapp/pipelines/"
+	const job = `{"status":"success","started_at":"2026-01-01","runner":{"id":7}}`
+	for _, tc := range []struct {
+		name, jobs, bridges string
+		want                bool
+	}{
+		{"empty", "[]", "[]", false},
+		{"external", `[{"stage":"external","status":"success"}]`, "[]", false},
+		{"manual", "[" + job + `,{"status":"manual"}]`, "[]", false},
+		{"optional", "[" + job + `,{"status":"manual","allow_failure":true}]`, "[]", true},
+		{"missing-child", "[" + job + "]", `[{"status":"success"}]`, false},
+		{"unreadable-jobs", "not JSON", "[]", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixtures := map[string]string{base + "1/bridges": tc.bridges}
+			if tc.jobs != "" {
+				fixtures[base+"1/jobs"] = tc.jobs
+			}
+			srv := serve(t, [2]string{"PRIVATE-TOKEN", "test"}, fixtures)
+			defer srv.Close()
+			ref := Ref{GitLab, srv.URL + "/api/v4", "group/app", 7}
+			client, err := New(ref, "test", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			g := client.(*gitlab)
+			if got := g.hasRunnerEvidence(context.Background(), g.project(ref.Repo), glPipeline{ID: 1, Status: "success"}, 0); got != tc.want {
+				t.Fatalf("runner evidence = %v; want %v", got, tc.want)
+			}
+		})
 	}
 }

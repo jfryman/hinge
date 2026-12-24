@@ -24,26 +24,102 @@ type glUser struct {
 }
 
 type glMR struct {
-	IID          int        `json:"iid"`
-	Title        string     `json:"title"`
-	Description  string     `json:"description"`
-	Author       glUser     `json:"author"`
-	SourceBranch string     `json:"source_branch"`
-	TargetBranch string     `json:"target_branch"`
-	SHA          string     `json:"sha"`
-	Draft        bool       `json:"draft"`
-	Labels       []string   `json:"labels"`
-	CreatedAt    time.Time  `json:"created_at"`
-	MergedAt     *time.Time `json:"merged_at"`
-	MergedBy     *glUser    `json:"merged_by"`
-	MergeUser    *glUser    `json:"merge_user"`
-	WebURL       string     `json:"web_url"`
-	ChangesCount string     `json:"changes_count"`
-	HeadPipeline *struct {
-		ID     int    `json:"id"`
-		SHA    string `json:"sha"`
-		Status string `json:"status"`
-	} `json:"head_pipeline"`
+	IID          int         `json:"iid"`
+	Title        string      `json:"title"`
+	Description  string      `json:"description"`
+	Author       glUser      `json:"author"`
+	SourceBranch string      `json:"source_branch"`
+	TargetBranch string      `json:"target_branch"`
+	SHA          string      `json:"sha"`
+	Draft        bool        `json:"draft"`
+	Labels       []string    `json:"labels"`
+	CreatedAt    time.Time   `json:"created_at"`
+	MergedAt     *time.Time  `json:"merged_at"`
+	MergedBy     *glUser     `json:"merged_by"`
+	MergeUser    *glUser     `json:"merge_user"`
+	WebURL       string      `json:"web_url"`
+	ChangesCount string      `json:"changes_count"`
+	HeadPipeline *glPipeline `json:"head_pipeline"`
+}
+
+type glPipeline struct {
+	ID        int    `json:"id"`
+	ProjectID int    `json:"project_id"`
+	SHA       string `json:"sha"`
+	Status    string `json:"status"`
+	Source    string `json:"source"`
+	WebURL    string `json:"web_url"`
+}
+
+type glJob struct {
+	Status       string `json:"status"`
+	Stage        string `json:"stage"`
+	AllowFailure bool   `json:"allow_failure"`
+	StartedAt    string `json:"started_at"`
+	Runner       *struct {
+		ID int `json:"id"`
+	} `json:"runner"`
+	Downstream *glPipeline `json:"downstream_pipeline"`
+}
+
+func (g *gitlab) hasRunnerEvidence(ctx context.Context, project string, p glPipeline, depth int) bool {
+	if depth > 16 || p.ID <= 0 || p.Status != "success" || p.Source == "external" {
+		return false
+	}
+	base := fmt.Sprintf("%s/pipelines/%d", project, p.ID)
+	ran, valid := false, true
+	trunc, err := pages(ctx, g.h, base+"/jobs?per_page=100", 100, func(jobs []glJob) bool {
+		for _, j := range jobs {
+			if j.Stage == "external" {
+				continue
+			}
+			if j.Status != "success" && !j.AllowFailure {
+				valid = false
+				return false
+			}
+			if j.Runner != nil && j.Runner.ID > 0 && j.StartedAt != "" && (j.Status == "success" || j.Status == "failed") {
+				ran = true
+			}
+		}
+		return true
+	})
+	if err != nil || trunc || !valid {
+		return false
+	}
+	trunc, err = pages(ctx, g.h, base+"/bridges?per_page=100", 100, func(bridges []glJob) bool {
+		for _, b := range bridges {
+			if b.AllowFailure {
+				continue
+			}
+			child := b.Downstream
+			if b.Status != "success" || child == nil || child.ID <= 0 || child.SHA == "" {
+				valid = false
+				return false
+			}
+			var childProject string
+			if child.ProjectID > 0 {
+				childProject = g.project(fmt.Sprint(child.ProjectID))
+			} else if u, err := url.Parse(child.WebURL); err == nil {
+				if path, ok := strings.CutSuffix(u.Path, fmt.Sprintf("/-/pipelines/%d", child.ID)); ok && len(path) > 1 {
+					childProject = g.project(strings.TrimPrefix(path, "/"))
+				}
+			}
+			var actual glPipeline
+			if childProject == "" {
+				valid = false
+				return false
+			}
+			_, err := g.h.get(ctx, fmt.Sprintf("%s/pipelines/%d", childProject, child.ID), &actual)
+			if err != nil || actual.ID != child.ID || actual.SHA != child.SHA ||
+				!g.hasRunnerEvidence(ctx, childProject, actual, depth+1) {
+				valid = false
+				return false
+			}
+			ran = true
+		}
+		return true
+	})
+	return err == nil && !trunc && valid && ran
 }
 
 func (m *glMR) mergedBy() string {
@@ -174,9 +250,18 @@ func (g *gitlab) Fetch(ctx context.Context, ref Ref, opt Options) (*facts.Change
 	}
 	c.CI.SHA = mr.SHA
 	c.CI.Status = rollup(c.CI.Checks)
-	if hp := mr.HeadPipeline; hp != nil && hp.SHA == mr.SHA {
-		// The pipeline's own verdict wins over the roll-up (allowed-to-fail jobs).
-		if s := glStatus(hp.Status); s != "skipped" {
+	// Commit statuses are useful signals, but do not attest runner execution.
+	if c.CI.Status == facts.CISuccess {
+		c.CI.Status = facts.CIPending
+	}
+	if hp := mr.HeadPipeline; hp != nil && hp.SHA != "" && hp.SHA == mr.SHA {
+		switch s := glStatus(hp.Status); s {
+		case facts.CISuccess:
+			if g.hasRunnerEvidence(ctx, g.project(ref.Repo), *hp, 0) {
+				c.CI.Status = s
+			}
+		case "skipped":
+		default:
 			c.CI.Status = s
 		}
 	}
