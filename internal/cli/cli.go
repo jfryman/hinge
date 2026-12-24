@@ -36,6 +36,7 @@ const (
 
 // Env is the process environment the CLI uses, injectable for tests.
 type Env struct {
+	Stdin          io.Reader
 	Stdout, Stderr io.Writer
 	Getenv         func(string) string
 	// NewClient overrides forge.New in tests.
@@ -49,6 +50,8 @@ usage:
   hinge eval [flags] <merge-request-or-pull-request-url>   dry run: tier, reasons, checklist
   hinge backtest [flags] <repository-url>                  evaluate merged changes, compare with what happened
   hinge policy check <file>                                validate a policy file
+  hinge score --book <file> --areas <file> [--batch]       risk and proof of any action, for a checker (JSON on stdin)
+  hinge lookup --digest <digest> <merge-or-pull-request-url>  files and checks of a merge, as facts for hinge score
   hinge audit verify <file>                                check an audit log's hash chain
   hinge version
 
@@ -81,6 +84,10 @@ func Run(ctx context.Context, args []string, env Env) int {
 		err = runBacktest(ctx, args[1:], env)
 	case "policy":
 		err = runPolicy(args[1:], env)
+	case "score":
+		err = runScore(ctx, args[1:], env)
+	case "lookup":
+		err = runLookup(ctx, args[1:], env)
 	case "audit":
 		err = runAudit(args[1:], env)
 	case "version", "--version":

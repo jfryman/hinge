@@ -83,7 +83,7 @@ func (g *github) Fetch(ctx context.Context, ref Ref, opt Options) (*facts.Change
 			case "renamed":
 				f.Status, f.OldPath = "renamed", d.Previous
 			}
-			f.Added, _, _ = patchStats(d.Patch)
+			f.Added, f.Removed = patchStats(d.Patch)
 			c.Files = append(c.Files, f)
 		}
 		return true
@@ -99,9 +99,10 @@ func (g *github) Fetch(ctx context.Context, ref Ref, opt Options) (*facts.Change
 	latest := map[string]string{}
 	type ghRuns struct {
 		CheckRuns []struct {
-			Name       string `json:"name"`
-			Status     string `json:"status"`
-			Conclusion string `json:"conclusion"`
+			Name        string     `json:"name"`
+			Status      string     `json:"status"`
+			Conclusion  string     `json:"conclusion"`
+			CompletedAt *time.Time `json:"completed_at"`
 		} `json:"check_runs"`
 	}
 	u := fmt.Sprintf("%s/commits/%s/check-runs?per_page=100", g.repo(ref.Repo), pr.Head.SHA)
@@ -114,6 +115,9 @@ func (g *github) Fetch(ctx context.Context, ref Ref, opt Options) (*facts.Change
 		for _, r := range runs.CheckRuns {
 			if _, seen := latest[r.Name]; seen {
 				continue // newest first
+			}
+			if r.CompletedAt != nil && r.CompletedAt.After(c.CI.At) {
+				c.CI.At = *r.CompletedAt
 			}
 			switch {
 			case r.Status != "completed":

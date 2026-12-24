@@ -23,3 +23,10 @@
 - **kill switch** - `mode: humans_only`: the gate merges nothing by itself.
 - **shadow mode** - hinge posts its verdict and merges nothing, so its calls can be compared with human ones.
 - **back-test** - running the evaluator over changes that already merged, and comparing with what happened.
+- **action** - anything an agent asks to do: a merge, an apply, a delete, a restart, a message. What `hinge score` judges.
+- **risk** - 0 to 100, the points of an action's facts added up. **proof (grade)** - F D C B A S, what has been shown about it.
+- **hazard** - a fact value that has a line of its own in the book (the last copy, new rights ...), so points can't average it away.
+- **part, ladder, rung** - proof is counted per part of the risk; a rung holds only if the ones below it hold.
+- **turn** - a way to make a smaller action out of a big one, for example "move it aside first".
+- **rule book** - the text with all weights and needs, signed by the owner. **areas file** - what commands and paths mean, without weights.
+- **ledger** - what ran in the last 24 hours, counted for the person who answers for the agents.

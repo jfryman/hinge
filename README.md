@@ -68,6 +68,14 @@ Before trusting a policy, run it over what already merged:
 hinge backtest --policy policy.yaml --since 720h --out result.jsonl https://gitlab.example/group/app
 ```
 
+## Any action, not only merges
+
+`hinge score` gives a checker two numbers for a delete, an apply, a restart
+or a message: risk (0 to 100) and proof (F to S). The points, and which risk
+needs which proof, are lines of a rule book that a person signs. A no always
+says what would open the way. Design: [score](lode/score.md); try it with
+[examples/score](examples/score).
+
 ## Design
 
 The design lives in [`lode/`](lode/lode-map.md):

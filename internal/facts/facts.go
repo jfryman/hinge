@@ -48,7 +48,9 @@ type File struct {
 	// Added holds the added lines (without the leading "+"), for content
 	// rules. Empty when the forge did not return a patch (binary, too large).
 	Added   []string `json:"-"`
+	Removed []string `json:"-"` // the lines that go, the same way
 	NoPatch bool     `json:"no_patch,omitempty"`
+	Special bool     `json:"special,omitempty"` // a link or a submodule; GitHub doesn't say, GitLab does
 }
 
 // CI status values.
@@ -61,9 +63,10 @@ const (
 
 // CI is the pipeline/check state for the head commit, read from the forge.
 type CI struct {
-	Status string  `json:"status"`
-	SHA    string  `json:"sha,omitempty"` // commit the status belongs to
-	Checks []Check `json:"checks,omitempty"`
+	Status string    `json:"status"`
+	SHA    string    `json:"sha,omitempty"` // commit the status belongs to
+	Checks []Check   `json:"checks,omitempty"`
+	At     time.Time `json:"at,omitzero"` // when the last of them ended; zero if the forge doesn't say
 }
 
 // Check is one job or check run.
