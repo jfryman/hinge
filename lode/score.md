@@ -89,7 +89,9 @@ that the areas name under `checkers`, and never from the one who asks or who
 wrote the change, however the name is spelled. The list, with what an agent has to do and
 a rough guess of the time, is `evidence` in `facts.go`; which rung it is, is
 in the book: `proof <part>.<evidence> gives A`. (A book that says it in the old
-form, `weight left.<part>.<evidence> N`, is refused.)
+form, `weight left.<part>.<evidence> N`, is refused.) A merge whose files could
+all be read has `other.exact` by that: it names each thing of others that it
+touches. It says nothing about whether they work.
 
 ## There is a way through
 
