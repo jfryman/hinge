@@ -52,6 +52,11 @@ func Evaluate(b *Book, a *Areas, act *Action, now time.Time) Result {
 	}
 	v, why := a.settle(act)
 	shown := shown(a, act, now)
+	// A merge says by its files which things of others it touches. That it works
+	// is another matter, so it counts for this one part only.
+	if c.Files && len(act.Files) > 0 && v["unread"] == "no" {
+		shown["other.exact"] = true
+	}
 	r := measure(b, v, shown)
 	r.ID, r.Book, r.Facts, r.Runs = act.ID, b.Hash, v, a.runs(act)
 	for _, f := range facts {
@@ -183,7 +188,7 @@ func (b *Book) climb(part string, shown map[string]bool) string {
 		for name, n := range b.Left {
 			p, what, _ := strings.Cut(name, ".")
 			if p == part && n == left {
-				there, held = true, held || shown[what]
+				there, held = true, held || shown[what] || shown[name]
 			}
 		}
 		if there && !held {

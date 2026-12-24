@@ -443,6 +443,27 @@ func TestImageFromSomebodyNew(t *testing.T) {
 	}
 }
 
+// A merge that touches a person's thing has a way too: a copy and a second
+// pair of eyes. What names the files says nothing about whether they work.
+func TestMergeOfSomebodysThing(t *testing.T) {
+	b, a := setup(t)
+	x := merge("src/a.go")
+	x.Lookups = append(x.Lookups, said("forge", "made", "person")...)
+	if r := Evaluate(b, a, x, now); r.Outcome != Prove || len(r.Steps) == 0 {
+		t.Errorf("%s %v", r.Outcome, r.Steps)
+	}
+	x.Evidence = proof("ci", "seen", "fresh", "second")
+	if r := Evaluate(b, a, x, now); r.Outcome != Check {
+		t.Errorf("%s, still wants %v", r.Outcome, r.Steps)
+	}
+	x.Evidence = nil
+	for _, p := range Evaluate(b, a, x, now).Parts {
+		if p.Name == "works" && p.Has != "F" {
+			t.Error("a list of files is no green check")
+		}
+	}
+}
+
 func TestOldGreenChecks(t *testing.T) {
 	b, a := setup(t)
 	x := merge("src/a.go")
