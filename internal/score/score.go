@@ -83,12 +83,28 @@ func shown(a *Areas, act *Action, now time.Time) map[string]bool {
 		if e.At.After(now.Add(5*time.Second)) || k.fresh > 0 && now.Sub(e.At) > k.fresh {
 			continue
 		}
-		if e.Name == "second" && (e.By == "" || e.By == act.Asker || has(act.Authors, e.By)) {
+		if e.Name == "second" && !a.second(act, e.By) {
 			continue
 		}
 		out[e.Name] = true
 	}
 	return out
+}
+
+// second says whether this one's check counts: a login that the areas name as a
+// checker, and neither the asker nor an author under any spelling. A forge
+// says "helper" where the executor says "agent:helper".
+func (a *Areas) second(act *Action, by string) bool {
+	bare := func(s string) string { return strings.ToLower(strings.TrimSpace(s[strings.LastIndex(s, ":")+1:])) }
+	if !has(a.Checkers, by) || bare(by) == "" || bare(by) == bare(act.Asker) {
+		return false
+	}
+	for _, author := range act.Authors {
+		if bare(author) == bare(by) {
+			return false
+		}
+	}
+	return true
 }
 
 // measure is the whole rule: points add up, each part needs what the sum

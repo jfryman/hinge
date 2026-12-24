@@ -2,6 +2,8 @@ package score
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"path"
@@ -20,6 +22,11 @@ import (
 type Areas struct {
 	Version int      `yaml:"version"`
 	Sources []string `yaml:"sources"` // who may state a fact or evidence
+	// Settles: for a fact, the sources whose word ends a suspicion. A fact that
+	// isn't here is settled by any source.
+	Settles map[string][]string `yaml:"settles"`
+	// Checkers: the logins whose second check counts. None: nobody's does.
+	Checkers []string `yaml:"checkers"`
 	// Commands: the first one that matches says what is known about a command
 	// before anybody looks closer.
 	Commands []Command `yaml:"commands"`
@@ -33,6 +40,8 @@ type Areas struct {
 	Day Limits `yaml:"day"`
 	// Lookups are programs that find out the rest (cli).
 	Lookups []Program `yaml:"lookups"`
+
+	Hash string `yaml:"-"` // of the text; a book can name it
 }
 
 // Command matches one kind of command.
@@ -73,15 +82,18 @@ type Limits struct {
 	Flood int `yaml:"flood"`
 }
 
-// Program is run with the command as JSON on stdin.
+// Program is run with the command as JSON on stdin. It speaks for its own
+// sources only: what it says in the name of another one is dropped.
 type Program struct {
-	Class string   `yaml:"class"`
-	Run   []string `yaml:"run"`
+	Class   string   `yaml:"class"`
+	Run     []string `yaml:"run"`
+	Sources []string `yaml:"sources"`
 }
 
 // ParseAreas reads the file strictly.
 func ParseAreas(raw []byte) (*Areas, error) {
-	var a Areas
+	sum := sha256.Sum256(raw)
+	a := Areas{Hash: hex.EncodeToString(sum[:])}
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	dec.KnownFields(true)
 	if err := dec.Decode(&a); err != nil {
@@ -100,6 +112,25 @@ func ParseAreas(raw []byte) (*Areas, error) {
 	}
 	if a.Version != 1 || len(a.Sources) == 0 || a.Day.Many < 1 || a.Day.Flood <= a.Day.Many {
 		errs = append(errs, errors.New("areas: needs version 1, sources, and day: many below flood"))
+	}
+	known := func(where string, sources []string) {
+		for _, s := range sources {
+			if !has(a.Sources, s) {
+				errs = append(errs, fmt.Errorf("areas: %s: %q is none of the sources", where, s))
+			}
+		}
+	}
+	for name, sources := range a.Settles {
+		if values(name) == nil || len(sources) == 0 {
+			errs = append(errs, fmt.Errorf("areas: settles: no such fact, or no source: %s", name))
+		}
+		known("settles "+name, sources)
+	}
+	for i, p := range a.Lookups {
+		if p.Class == "" || len(p.Run) == 0 || len(p.Sources) == 0 {
+			errs = append(errs, fmt.Errorf("areas: lookup %d needs a class, a program and the sources it speaks for", i+1))
+		}
+		known("lookup "+p.Class, p.Sources)
 	}
 	// Some machines that read these files don't tell a from A, so paths are
 	// compared in small letters, on both sides.
@@ -195,7 +226,7 @@ func (a *Areas) settle(act *Action) (Values, map[string]string) {
 	for _, l := range act.Lookups {
 		if rank(l.Fact, l.Value) >= 0 && has(a.Sources, l.Source) {
 			take(Values{l.Fact: l.Value}, l.Source+": "+l.Detail)
-			settled[l.Fact] = true
+			settled[l.Fact] = settled[l.Fact] || a.Settles[l.Fact] == nil || has(a.Settles[l.Fact], l.Source)
 		}
 	}
 	for name, value := range suspect {

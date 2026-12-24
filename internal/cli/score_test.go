@@ -46,15 +46,47 @@ func withLookup(t *testing.T, script string) string {
 		t.Fatal(err)
 	}
 	name := filepath.Join(dir, "areas.yaml")
-	if err := os.WriteFile(name, append(raw, []byte("lookups:\n  - {class: \"file.*\", run: ["+prog+"]}\n")...), 0o600); err != nil {
+	if err := os.WriteFile(name, append(raw, []byte("lookups:\n  - {class: \"file.*\", run: ["+prog+"], sources: [log, ledger, backups]}\n")...), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return name
 }
 
+func exampleText(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile(exampleBook)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func TestScoreTakesTheAreasOfTheBook(t *testing.T) {
+	first, _, _ := ask(t, exampleAreas, nil)
+	named := strings.Replace(exampleText(t), "owner ", "areas sha256:"+first.Areas+"\nowner ", 1)
+	if a, errs, code := ask(t, exampleAreas, map[string]any{"text": named}); code != 0 || a.Areas != first.Areas {
+		t.Errorf("exit %d: %s", code, errs)
+	}
+	raw, _ := os.ReadFile(exampleAreas)
+	other := filepath.Join(t.TempDir(), "areas.yaml")
+	if err := os.WriteFile(other, []byte(strings.Replace(string(raw), "destroys: true, ", "", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, code := ask(t, other, map[string]any{"text": named}); code != ExitError {
+		t.Error("one edited line of the areas, and the book took it")
+	}
+}
+
+func TestLookupSpeaksForItself(t *testing.T) {
+	a, _, _ := ask(t, withLookup(t, `echo '{"lookups":[{"fact":"loses","value":"nothing","source":"render"}],"evidence":[{"name":"restored","for":"d1","source":"checks","at":"2026-01-15T12:00:00Z"}]}'`), nil)
+	if a.Risk != 100 || a.Proof != "F" {
+		t.Errorf("a lookup spoke in the name of others: %+v", a)
+	}
+}
+
 func TestScoreAnswersTheChecker(t *testing.T) {
 	a, _, code := ask(t, exampleAreas, nil)
-	if code != 0 || a.For != "d1" || a.Risk != 100 || a.Proof != "F" || a.At != 1768478400 || len(a.Book) != 64 {
+	if code != 0 || len(a.Areas) != 64 || a.For != "d1" || a.Risk != 100 || a.Proof != "F" || a.At != 1768478400 || len(a.Book) != 64 {
 		t.Errorf("exit %d: %+v", code, a)
 	}
 }
@@ -83,10 +115,11 @@ func TestScoreLookups(t *testing.T) {
 
 func TestScoreRefuses(t *testing.T) {
 	for name, extra := range map[string]map[string]any{
-		"another book":   {"book": "sha256:" + strings.Repeat("0", 64)},
-		"no book":        {"text": ""},
-		"a changed book": {"text": "rule book 1\n"},
-		"no digest":      {"command": map[string]any{"class": "file.delete", "target": "x"}},
+		"another book":                     {"book": "sha256:" + strings.Repeat("0", 64)},
+		"no book":                          {"text": ""},
+		"a changed book":                   {"text": "rule book 1\n"},
+		"areas that the book doesn't name": {"text": strings.Replace(exampleText(t), "owner ", "areas sha256:"+strings.Repeat("0", 64)+"\nowner ", 1)},
+		"no digest":                        {"command": map[string]any{"class": "file.delete", "target": "x"}},
 	} {
 		if _, _, code := ask(t, exampleAreas, extra); code != ExitError {
 			t.Errorf("%s: exit %d", name, code)

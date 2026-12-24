@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -50,6 +51,7 @@ type found struct {
 type answer struct {
 	For   string   `json:"for"`
 	Book  string   `json:"book"`
+	Areas string   `json:"areas"` // hash of what said what places and commands mean
 	At    int64    `json:"at"`
 	Risk  int      `json:"risk"`
 	Proof string   `json:"proof"`
@@ -101,6 +103,9 @@ func runScore(ctx context.Context, args []string, env Env) error {
 	if q.Book != "" && strings.TrimPrefix(q.Book, "sha256:") != book.Hash {
 		return errors.New("the text is not the book that the question names")
 	}
+	if err := book.Fits(areas); err != nil {
+		return err
+	}
 	if q.Command.Digest == "" {
 		return errors.New("a command without a digest")
 	}
@@ -108,7 +113,7 @@ func runScore(ctx context.Context, args []string, env Env) error {
 		Words: strings.Join(q.Command.Argv, " "), Asker: q.Asker.Subject, Owner: q.Asker.Owner}
 	lookup(ctx, areas, q, act, env)
 	r := score.Evaluate(book, areas, act, env.Now())
-	return json.NewEncoder(env.Stdout).Encode(answer{act.Digest, book.Hash, env.Now().Unix(), r.Risk, r.Proof, r.Kinds, r.Opens})
+	return json.NewEncoder(env.Stdout).Encode(answer{act.Digest, book.Hash, areas.Hash, env.Now().Unix(), r.Risk, r.Proof, r.Kinds, r.Opens})
 }
 
 // lookup runs the programs for this class. One that fails, is late or answers
@@ -138,8 +143,16 @@ func lookup(ctx context.Context, areas *score.Areas, q question, act *score.Acti
 		act.Count += f.Count
 		act.Authors = append(act.Authors, f.Authors...)
 		act.Files = append(act.Files, f.Files...)
-		act.Lookups = append(act.Lookups, f.Lookups...)
-		act.Evidence = append(act.Evidence, f.Evidence...)
+		for _, l := range f.Lookups {
+			if slices.Contains(p.Sources, l.Source) {
+				act.Lookups = append(act.Lookups, l)
+			}
+		}
+		for _, e := range f.Evidence {
+			if slices.Contains(p.Sources, e.Source) {
+				act.Evidence = append(act.Evidence, e)
+			}
+		}
 	}
 }
 
@@ -147,6 +160,9 @@ func lookup(ctx context.Context, areas *score.Areas, q question, act *score.Acti
 func scoreBatch(text string, areas *score.Areas, env Env) error {
 	book, err := score.ParseBook(text)
 	if err != nil {
+		return err
+	}
+	if err := book.Fits(areas); err != nil {
 		return err
 	}
 	in, out := bufio.NewScanner(env.Stdin), json.NewEncoder(env.Stdout)

@@ -33,6 +33,7 @@ type Book struct {
 	Points  map[string]int    // "undo.none" -> 30
 	Left    map[string]int    // "copy.restored" -> 1: rungs left to the top once this was shown
 	Hash    string
+	Areas   string // hash of the areas file it was signed with, "" if it names none
 	Version int
 }
 
@@ -46,6 +47,7 @@ var (
 	reStep   = regexp.MustCompile(`^risk up to (\d{1,3}) needs proof ([FDCBAS])$`)
 	reKind   = regexp.MustCompile(`^kind ([a-z][a-z-]*) (?:needs proof ([FDCBAS])|(asks me))$`)
 	reWeight = regexp.MustCompile(`^weight ([a-z][a-z0-9.-]*) (-?\d{1,3})$`)
+	reAreas  = regexp.MustCompile(`^areas sha256:([0-9a-f]{64})$`)
 	reHead   = regexp.MustCompile(`^rule book (\d{1,4})$`)
 	reOther  = regexp.MustCompile(`^(follows|owner|from|until|risk above asks me$|autonomous agents|directed agents|rule |  )`)
 )
@@ -75,6 +77,11 @@ func ParseBook(text string) (*Book, error) {
 			}
 		} else if m := reHead.FindStringSubmatch(line); m != nil {
 			b.Version, _ = strconv.Atoi(m[1])
+		} else if m := reAreas.FindStringSubmatch(line); m != nil {
+			if b.Areas != "" {
+				bad("line %d: the areas are there twice", i+1)
+			}
+			b.Areas = m[1]
 		} else if line != "" && !reOther.MatchString(line) {
 			bad("line %d is not a line of a rule book: %.60q", i+1, line)
 		}
@@ -112,6 +119,15 @@ func ParseBook(text string) (*Book, error) {
 		}
 	}
 	return b, errors.Join(errs...)
+}
+
+// Fits says whether the book was signed with these areas. They say what each
+// place and command is, so whoever edits them can lower a score.
+func (b *Book) Fits(a *Areas) error {
+	if b.Areas != "" && b.Areas != a.Hash {
+		return errors.New("the areas are not the ones that the book names")
+	}
+	return nil
 }
 
 func (b *Book) weight(name string, n int) error {

@@ -29,6 +29,7 @@
 | D23 | **Proof is a ladder for each part of the risk; the weakest part decides** | Otherwise cheap proofs add up to a pass for a dangerous action |
 | D24 | **Every floor has a way through except the one about who decides** | "There should be ways that a PR can always get past an approval bar without me." A way is found by scoring again, so it is known to work |
 | D25 | **Weights and needs live in a rule book that a person signs; what paths and commands mean lives in the areas file** | The numbers are policy and his. The areas are knowledge about places and change often; they need protection, not a signature for each line |
+| D26 | **The answer names the hash of the areas, and a book can pin it; lookups speak for their own sources; a second check comes from a named login** | An independent check of the score got through at each of these places: one edited line in the areas made a delete free under the same signed book, a lookup could speak as any source, and "helper" counted as somebody else than "agent:helper" |
 
 ## Open questions for the maintainer
 

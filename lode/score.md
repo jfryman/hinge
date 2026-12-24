@@ -59,17 +59,25 @@ without a copy.
   merges (files, checks on the commit).
 - **Ledger** (`ledger.go`): counts what ran. All deletes count together,
   except of things a trusted record says were made in the same task.
-- `sources` lists who may state anything. Everything else is not read, least
-  of all what the asking agent writes.
+- `sources` lists who may state anything. Each lookup program names the ones it
+  speaks for; what it says in the name of another is dropped. `settles` says
+  whose word ends a suspicion about a fact: a log line can't stand for a render.
+- `sources` is not a proof of truth: a program that is wrong is believed. See
+  "What it can't do".
+- Everything else is not read, least of all what the asking agent writes.
 
 The areas file and the lookup programs belong on the machine that scores.
-Whoever can write them can lower a score.
+Whoever can write them can lower a score. So every answer names the hash of
+the areas (`areas`), and a book may name the areas it was signed with, in a
+line of its own: `areas sha256:<hex>`. With that line, other areas are an
+error and no score. The lookup programs have no hash yet.
 
 ## Evidence
 
 Each piece names the digest of the one action it is for, its source and its
-time, and most of them go stale. A second check counts only from somebody who
-neither asks nor wrote the change. The list, with what an agent has to do and
+time, and most of them go stale. A second check counts only from a login
+that the areas name under `checkers`, and never from the one who asks or who
+wrote the change, however the name is spelled. The list, with what an agent has to do and
 a rough guess of the time, is `evidence` in `facts.go`; which rung it is, is
 in the book: `weight left.<part>.<evidence> N`, N rungs below the top. (So a
 smaller number means that more may pass, like with every other weight.)
@@ -111,7 +119,7 @@ one, that case waits for the owner.
 - in: `command` (`class`, `target`, `argv`, `preconditions`, `digest`),
   `asker` (`subject`, `owner`, ... from a verified ticket), `book` (hash),
   `text` (the book). Other fields are not read.
-- out: `for`, `book`, `at`, `risk`, `proof`, `kinds`, `opens`.
+- out: `for`, `book`, `areas`, `at`, `risk`, `proof`, `kinds`, `opens`.
 
 `proof` is one grade although the parts have different needs: the most that is
 needed if every part has what it needs, else what the weakest part that falls
@@ -127,6 +135,15 @@ line, oldest first, and fills the ledger as it goes: that is the back-test.
   writes somewhere else is not caught.
 - Judge whether an ordinary change is right. That is what `works` and its
   second check are for, and most changes don't need one.
+- Tell whether a lookup is right. A wrong `made: task` turns the last copy of
+  something into a thing that code makes again. Test lookups on recorded cases
+  that were read by hand before their word counts.
+- See a link or a submodule on GitHub: the file list has no modes there. On
+  GitLab it is `unread`.
+- Know how old green checks are, or that the target branch has moved since.
+  `hinge lookup` gives them the time of the lookup.
+- Count over a day outside `--batch`: `hinge score` alone has no ledger, so
+  without a lookup for `size` every action counts as a flood.
 - Notice slow harm below the ledger's limits: eight deletes a day, each fine.
 - Know a fact that no lookup states. Then everything is the worst, and it
   asks more often than it has to. New lookups lower that, nothing else.

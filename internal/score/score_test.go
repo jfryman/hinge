@@ -229,16 +229,19 @@ func TestAttackProofs(t *testing.T) {
 		}
 	}
 	for name, change := range map[string]func(*Evidence){
-		"for another action":                 func(e *Evidence) { e.For = "d2" },
-		"for no action":                      func(e *Evidence) { e.For = "" },
-		"from the agent":                     func(e *Evidence) { e.Source = "agent" },
-		"from tomorrow":                      func(e *Evidence) { e.At = now.Add(24 * time.Hour) },
-		"a backup of last week":              only("fresh", func(e *Evidence) { e.At = now.Add(-7 * 24 * time.Hour) }),
-		"restored, but no whole backup":      only("fresh", func(e *Evidence) { e.Name = "ci" }),
-		"checked by itself":                  only("second", func(e *Evidence) { e.By = "agent:helper" }),
-		"checked by who wrote it":            only("second", func(e *Evidence) { e.By = "agent:author" }),
-		"checked by nobody in particular":    only("second", func(e *Evidence) { e.By = "" }),
-		"a proof that doesn't fit a command": only("exact", func(e *Evidence) { e.Name = "ci" }),
+		"for another action":                  func(e *Evidence) { e.For = "d2" },
+		"for no action":                       func(e *Evidence) { e.For = "" },
+		"from the agent":                      func(e *Evidence) { e.Source = "agent" },
+		"from tomorrow":                       func(e *Evidence) { e.At = now.Add(24 * time.Hour) },
+		"a backup of last week":               only("fresh", func(e *Evidence) { e.At = now.Add(-7 * 24 * time.Hour) }),
+		"restored, but no whole backup":       only("fresh", func(e *Evidence) { e.Name = "ci" }),
+		"checked by itself":                   only("second", func(e *Evidence) { e.By = "agent:helper" }),
+		"checked by who wrote it":             only("second", func(e *Evidence) { e.By = "agent:author" }),
+		"by itself, other spelling":           only("second", func(e *Evidence) { e.By = "Helper" }),
+		"by the author, as the forge says it": only("second", func(e *Evidence) { e.By = "author" }),
+		"checked by a login nobody named":     only("second", func(e *Evidence) { e.By = "agent:passer-by" }),
+		"checked by nobody in particular":     only("second", func(e *Evidence) { e.By = "" }),
+		"a proof that doesn't fit a command":  only("exact", func(e *Evidence) { e.Name = "ci" }),
 	} {
 		if r := act(change); r.Outcome == Check {
 			t.Errorf("%s: passed", name)
@@ -282,6 +285,9 @@ func TestSuspicionNeedsATrustedLook(t *testing.T) {
 	}
 	if level(said("render", "access", "none")...) != "none" || level(said("render", "access", "judge")...) != "judge" {
 		t.Error("the render doesn't count")
+	}
+	if level(said("log", "access", "none")...) != "more" {
+		t.Error("a log settled what only a render can show")
 	}
 }
 
@@ -367,6 +373,8 @@ func TestAreasAreStrict(t *testing.T) {
 		"no such value":      strings.Replace(good, "reach: app", "reach: tiny", 1),
 		"no sources":         strings.Replace(good, "sources: [forge, render, log, ledger, backups, checks]", "sources: []", 1),
 		"a delete with undo": strings.Replace(good, "destroys: true, facts: {", "destroys: true, facts: {undo: tried, ", 1),
+		"settled by nobody":  strings.Replace(good, "access: [render]", "access: [gossip]", 1),
+		"a lookup for all":   good + "\nlookups: [{class: \"*\", run: [/bin/true]}]\n",
 		"a bad pattern":      strings.Replace(good, "(?i)^kind", "(^kind", 1),
 	} {
 		if text == good {
