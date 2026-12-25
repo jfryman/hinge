@@ -7,7 +7,8 @@
 - Layout: `cmd/hinge` (main), `internal/cli`, `internal/policy` (file format),
   `internal/facts` (data), `internal/evaluate` (pure decision), `internal/forge`
   (GitLab and GitHub, GET only), `internal/tfplan`, `internal/review`,
-  `internal/audit`, `internal/telemetry` (off unless `OTEL_*` is set).
+  `internal/record` (the witness of replacements, with `cmd/swap-record`: a program of its own, it never runs inside
+  hinge), `internal/audit`, `internal/telemetry` (off unless `OTEL_*` is set).
 - `internal/evaluate` stays pure: no I/O, no clock, no globals. Everything it
   needs arrives in `facts.Change` and `policy.Policy`.
 - `internal/forge` only sends GET. Its tests fail on any other method. Code

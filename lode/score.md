@@ -235,8 +235,8 @@ Record is a distinct SHA256 hex of each archived observation.
 **What the gate can't see** (`TestReplacementBelievesTheRecorder`): a bar that
 was low from the start, a false build time, one machine under two names, an
 author left out, a delete in the plan that nobody mentioned. There it believes
-the signature. A recorder that signs what it is handed is no recorder. No
-signing service ships here.
+the signature. A recorder that signs what it is handed is no recorder.
+One that looks for itself: [recorder.md](recorder.md).
 
 A no names the missing proof and nothing else. Proof counts toward the book as
 `exact`, `restored`, `second`, `rehearsed` (the way back) and `read-back` (the
