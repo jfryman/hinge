@@ -38,6 +38,8 @@ type Switch struct {
 	Authors []string  `json:"authors"` // who opened, pushed and wrote
 	Models  []string  `json:"models"`
 	Plan    int       `json:"plan"` // number of the status that says nothing would change
+	PlanAt  time.Time `json:"plan_at"`
+	PlanSum string    `json:"plan_sum"` // hash of that status as the forge gave it
 	Review  *Verdict  `json:"-"`
 }
 
@@ -114,28 +116,52 @@ func all[T any](ctx context.Context, g *GitLab, path string) ([]T, error) {
 	return nil, errors.New("GitLab: more than 5000 entries in " + path)
 }
 
-func (g *GitLab) file(ctx context.Context, commit string) (map[string]any, error) {
+func (g *GitLab) file(ctx context.Context, commit string) (string, map[string]any, error) {
 	var f struct {
 		Content  string `json:"content"`
 		Encoding string `json:"encoding"`
 		SHA256   string `json:"content_sha256"`
 	}
 	if err := g.get(ctx, "/repository/files/"+url.PathEscape(g.set.Forge.File)+"?ref="+url.QueryEscape(commit), &f); err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	raw, err := base64.StdEncoding.DecodeString(f.Content)
 	if err != nil || f.Encoding != "base64" || sum(raw) != f.SHA256 {
-		return nil, errors.New("GitLab: the list came cut")
+		return "", nil, errors.New("GitLab: the list came cut")
 	}
 	dec := yaml.NewDecoder(strings.NewReader(string(raw)))
 	var tree map[string]any
 	if err := dec.Decode(&tree); err != nil {
-		return nil, fmt.Errorf("the list can't be read: %w", err)
+		return "", nil, fmt.Errorf("the list can't be read: %w", err)
 	}
 	if err := dec.Decode(new(any)); err != io.EOF {
-		return nil, errors.New("the list has a second document")
+		return "", nil, errors.New("the list has a second document")
 	}
-	return tree, nil
+	return string(raw), tree, nil
+}
+
+// oneLess says whether two is one without exactly one line, the bare name of
+// this host. Lines that are only a comment don't count. Together with the
+// parsed trees being equal this leaves no room for a value that this program
+// reads as the same and the runner as another (no or "no", 1:30, a tag).
+func oneLess(one, two, host string) bool {
+	lines := func(s string) (out []string) {
+		for _, l := range strings.Split(s, "\n") {
+			if !strings.HasPrefix(strings.TrimSpace(l), "#") {
+				out = append(out, l)
+			}
+		}
+		return out
+	}
+	a, b := lines(one), lines(two)
+	if len(a) != len(b)+1 {
+		return false
+	}
+	i := 0
+	for i < len(b) && a[i] == b[i] {
+		i++
+	}
+	return strings.TrimSpace(a[i]) == host+":" && slices.Equal(a[i+1:], b[i:])
 }
 
 // listed finds the list of hosts that the old way still has.
@@ -151,26 +177,26 @@ func (g *GitLab) listed(tree map[string]any) (map[string]any, error) {
 	return at, nil
 }
 
-func (g *GitLab) main(ctx context.Context) (string, map[string]any, error) {
+func (g *GitLab) main(ctx context.Context) (string, string, map[string]any, error) {
 	var b struct {
 		Commit struct {
 			ID string `json:"id"`
 		} `json:"commit"`
 	}
 	if err := g.get(ctx, "/repository/branches/"+url.PathEscape(g.set.Forge.Branch), &b); err != nil {
-		return "", nil, err
+		return "", "", nil, err
 	}
 	if !commitID.MatchString(b.Commit.ID) {
-		return "", nil, errors.New("GitLab: no head of the target branch")
+		return "", "", nil, errors.New("GitLab: no head of the target branch")
 	}
-	tree, err := g.file(ctx, b.Commit.ID)
-	return b.Commit.ID, tree, err
+	text, tree, err := g.file(ctx, b.Commit.ID)
+	return b.Commit.ID, text, tree, err
 }
 
 // open lists the open merge requests that take this host out of the list,
 // whatever else they do. A request whose list can't be read counts too.
-func (g *GitLab) open(ctx context.Context, host string) (head string, tree map[string]any, found []mergeRequest, err error) {
-	head, tree, err = g.main(ctx)
+func (g *GitLab) open(ctx context.Context, host string) (head, text string, tree map[string]any, found []mergeRequest, err error) {
+	head, text, tree, err = g.main(ctx)
 	if err != nil {
 		return
 	}
@@ -191,7 +217,7 @@ func (g *GitLab) open(ctx context.Context, host string) (head string, tree map[s
 			err = fmt.Errorf("!%d has no commit yet", m.IID)
 			return
 		}
-		theirs, e := g.file(ctx, m.SHA)
+		_, theirs, e := g.file(ctx, m.SHA)
 		if e == nil {
 			var l map[string]any
 			if l, e = g.listed(theirs); e == nil {
@@ -209,7 +235,7 @@ func (g *GitLab) open(ctx context.Context, host string) (head string, tree map[s
 // that does nothing but take this name out of the list, and that the runner
 // itself has planned without a change.
 func (g *GitLab) Find(ctx context.Context, host string) (*Switch, error) {
-	head, tree, found, err := g.open(ctx, host)
+	head, before, tree, found, err := g.open(ctx, host)
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +270,7 @@ func (g *GitLab) Find(ctx context.Context, host string) (*Switch, error) {
 	if len(diffs) != 1 || diffs[0].New != g.set.Forge.File || diffs[0].Old != g.set.Forge.File || diffs[0].AMode != diffs[0].BMode || diffs[0].Deleted {
 		return nil, no("!%d changes more than %s", m.IID, g.set.Forge.File)
 	}
-	theirs, err := g.file(ctx, m.SHA)
+	after, theirs, err := g.file(ctx, m.SHA)
 	if err != nil {
 		return nil, err
 	}
@@ -253,7 +279,7 @@ func (g *GitLab) Find(ctx context.Context, host string) (*Switch, error) {
 		return nil, err
 	}
 	delete(old, host)
-	if !reflect.DeepEqual(tree, theirs) {
+	if !reflect.DeepEqual(tree, theirs) || !oneLess(before, after, host) {
 		return nil, no("!%d does more than take %s out of the list", m.IID, host)
 	}
 
@@ -284,6 +310,7 @@ func (g *GitLab) Find(ctx context.Context, host string) (*Switch, error) {
 	}
 	type event struct {
 		User string `json:"author_username"`
+		What string `json:"action_name"`
 		Push struct {
 			Ref  string `json:"ref"`
 			Type string `json:"ref_type"`
@@ -294,15 +321,19 @@ func (g *GitLab) Find(ctx context.Context, host string) (*Switch, error) {
 	if err != nil {
 		return nil, err
 	}
-	pushed := false
+	pushed, born := false, false
 	for _, e := range events {
 		if e.Push.Ref == m.SourceBranch && e.Push.Type == "branch" {
 			who[e.User] = true
 			pushed = pushed || e.Push.To == m.SHA
+			born = born || e.What == "pushed new"
 		}
 	}
 	if !pushed {
 		return nil, no("!%d: GitLab doesn't say who pushed its head", m.IID)
+	}
+	if !born {
+		return nil, no("!%d: its branch is older than the three days of the push log that I read, somebody may be missing: make a new branch", m.IID)
 	}
 	delete(who, "")
 	for n := range who {
@@ -312,7 +343,10 @@ func (g *GitLab) Find(ctx context.Context, host string) (*Switch, error) {
 	slices.Sort(out.Models)
 	out.Models = slices.Compact(out.Models)
 
-	if out.Plan, err = g.planned(ctx, m); err != nil {
+	if err = g.planned(ctx, m, out); err != nil {
+		return nil, err
+	}
+	if err = g.stops(ctx, host); err != nil {
 		return nil, err
 	}
 	if out.Review, err = g.review(ctx, m); err != nil {
@@ -323,7 +357,7 @@ func (g *GitLab) Find(ctx context.Context, host string) (*Switch, error) {
 
 // planned finds the runner's newest word on exactly this commit. Anybody who
 // may push can set a status of the same name, so only its account counts.
-func (g *GitLab) planned(ctx context.Context, m mergeRequest) (int, error) {
+func (g *GitLab) planned(ctx context.Context, m mergeRequest, out *Switch) error {
 	type status struct {
 		ID       int       `json:"id"`
 		SHA      string    `json:"sha"`
@@ -336,7 +370,7 @@ func (g *GitLab) planned(ctx context.Context, m mergeRequest) (int, error) {
 	p := g.set.Forge.Plan
 	list, err := all[status](ctx, g, "/repository/commits/"+m.SHA+"/statuses?all=true")
 	if err != nil {
-		return 0, err
+		return err
 	}
 	var last *status
 	for i, s := range list {
@@ -345,12 +379,14 @@ func (g *GitLab) planned(ctx context.Context, m mergeRequest) (int, error) {
 		}
 	}
 	if last == nil {
-		return 0, no("!%d: no plan by the runner itself on commit %s", m.IID, m.SHA[:8])
+		return no("!%d: no plan by the runner itself on commit %s", m.IID, m.SHA[:8])
 	}
 	if last.Status != "success" || last.Text != p.Text || last.Finished.Before(m.CreatedAt) {
-		return 0, no("!%d: the runner's plan is not \"%s\" but %s: %q", m.IID, p.Text, last.Status, cut(last.Text))
+		return no("!%d: the runner's plan is not \"%s\" but %s: %q", m.IID, p.Text, last.Status, cut(last.Text))
 	}
-	return last.ID, nil
+	raw, _ := json.Marshal(last)
+	out.Plan, out.PlanAt, out.PlanSum = last.ID, last.Finished, sum(raw)
+	return nil
 }
 
 // Verdict is the second reader's signed word on one commit.
@@ -363,13 +399,14 @@ type Verdict struct {
 	Fault   string
 }
 
+type note struct {
+	Body   string `json:"body"`
+	System bool   `json:"system"`
+}
+
 // review looks for a signed verdict in the comments. Who wrote the comment
 // doesn't matter: the signature does. A signed stop outweighs a pass.
 func (g *GitLab) review(ctx context.Context, m mergeRequest) (*Verdict, error) {
-	type note struct {
-		Body   string `json:"body"`
-		System bool   `json:"system"`
-	}
 	notes, err := all[note](ctx, g, fmt.Sprintf("/merge_requests/%d/notes", m.IID))
 	if err != nil {
 		return nil, err
@@ -379,7 +416,7 @@ func (g *GitLab) review(ctx context.Context, m mergeRequest) (*Verdict, error) {
 		if n.System {
 			continue
 		}
-		v := g.set.verdict(n.Body, g.set.Forge.Project, m.IID, m.SHA, m.TargetBranch)
+		v := g.set.verdict(n.Body, m.IID, m.SHA, m.TargetBranch)
 		if v == nil {
 			continue
 		}
@@ -393,7 +430,16 @@ func (g *GitLab) review(ctx context.Context, m mergeRequest) (*Verdict, error) {
 	return pass, nil
 }
 
-func (s *Settings) verdict(body, project string, mr int, commit, target string) *Verdict {
+type said struct {
+	Kind, By, Project, Commit, Target, Verdict, Fault, Model string
+	MR                                                       int
+	At                                                       int64
+	Stopped                                                  int `json:"stopped_before"`
+	sum                                                      string
+}
+
+// signed is what the second reader said in this comment, nil if it isn't his.
+func (s *Settings) signed(body string) *said {
 	body = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(body), "```json"), "```"), "```"))
 	if len(body) > 20000 || !strings.HasPrefix(body, "{") {
 		return nil
@@ -415,20 +461,59 @@ func (s *Settings) verdict(body, project string, mr int, commit, target string) 
 	if err != nil || !ed25519.Verify(s.reader, plain, whole.Signature) {
 		return nil
 	}
-	var v struct {
-		Kind, By, Project, Commit, Target, Verdict, Fault, Model string
-		MR                                                       int
-		At                                                       int64
-		Stopped                                                  int `json:"stopped_before"`
-	}
-	if json.Unmarshal(plain, &v) != nil || v.Kind != s.Review.Kind || v.By != s.Review.By || v.Project != project || v.MR != mr || v.Commit != commit || v.Target != target {
+	v := said{sum: sum(plain)}
+	if json.Unmarshal(plain, &v) != nil || v.Kind != s.Review.Kind || v.By != s.Review.By || v.Project != s.Forge.Project {
 		return nil
 	}
-	out := &Verdict{Verdict: v.Verdict, By: v.By, Model: v.Model, At: time.Unix(v.At, 0).UTC(), Record: sum(plain), Fault: v.Fault}
+	return &v
+}
+
+func (s *Settings) verdict(body string, mr int, commit, target string) *Verdict {
+	v := s.signed(body)
+	if v == nil || v.MR != mr || v.Commit != commit || v.Target != target {
+		return nil
+	}
+	out := &Verdict{Verdict: v.Verdict, By: v.By, Model: v.Model, At: time.Unix(v.At, 0).UTC(), Record: v.sum, Fault: v.Fault}
 	if v.Verdict == "pass" && v.Stopped >= s.Review.Stops {
 		out.Verdict, out.Fault = "stop", fmt.Sprintf("it stopped this %d times before it passed", v.Stopped)
 	}
 	return out
+}
+
+// stops counts the second reader's signed stops for this host over all
+// requests of the last days, also closed ones: a new request doesn't start from
+// zero. It sees only stops that somebody has put into a comment.
+func (g *GitLab) stops(ctx context.Context, host string) error {
+	since := g.now().Add(-time.Duration(g.set.Review.Days) * 24 * time.Hour).UTC().Format(time.RFC3339)
+	mrs, err := all[mergeRequest](ctx, g, "/merge_requests?state=all&target_branch="+url.QueryEscape(g.set.Forge.Branch)+"&updated_after="+url.QueryEscape(since))
+	if err != nil {
+		return err
+	}
+	seen, where := map[string]bool{}, map[int]bool{}
+	for _, m := range mrs {
+		notes, err := all[note](ctx, g, fmt.Sprintf("/merge_requests/%d/notes", m.IID))
+		if err != nil {
+			return err
+		}
+		for _, n := range notes {
+			v := g.set.signed(n.Body)
+			if n.System || v == nil || v.Verdict == "pass" || v.MR != m.IID || seen[v.sum] {
+				continue
+			}
+			if _, theirs, e := g.file(ctx, v.Commit); e == nil {
+				if l, e := g.listed(theirs); e == nil {
+					if _, still := l[host]; still {
+						continue // about another host
+					}
+				}
+			}
+			seen[v.sum], where[m.IID] = true, true
+		}
+	}
+	if len(seen) >= g.set.Review.Stops {
+		return no("the second reader stopped %s %d times in %d days, on %d requests: a person should look", host, len(seen), g.set.Review.Days, len(where))
+	}
+	return nil
 }
 
 // plainJSON is the form the reader signs: sorted keys, no spaces, ASCII only.

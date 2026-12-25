@@ -29,7 +29,8 @@ review: # the second reader's signed verdict, found in the request's comments
   kind: review-1
   by: reader
   key: "0000000000000000000000000000000000000000000000000000000000000002"
-  stops: 3
+  stops: 3    # so many signed stops for one host in so many days, over all requests: a person should look
+  days: 14
 
 bell:
   prometheus: http://prometheus.example:9090
@@ -37,10 +38,15 @@ bell:
   alerts: {HostDrift: host}   # alert: the label with the host's name
 
 rows: # beside changed, unowned, failed_units, named_units_active and secret_files
+  # an alert of the new way that watches this host: loaded, healthy, and with a fresh number of this host to look at
+  - {name: watched, rule: HostDrift, query: 'count(host_drift_changed{instance="{address}:9100"})', direction: min, bar: 1}
   - {name: node_ready, query: 'max(node_ready{node="{host}"})', direction: min, bar: 1}
 
 except: # what a host built without the old way may lack or have differently
   - {resource: 'Exec\[reload units\]', why: a handler does it and nothing is left to see}
+  # compare: what shows that it was done. may_differ: content or mode, the rest has to be the same. moves: it changes by itself
+  - {resource: 'Exec\[name service: directory users\]', why: one line in this file, compare: [/etc/nsswitch.conf]}
+  - {resource: 'File\[/etc/app/token\]', why: a secret of its own on each host, may_differ: [content]}
 
 day: {many: 8, flood: 20}
 

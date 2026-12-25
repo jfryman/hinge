@@ -232,6 +232,10 @@ authors and models, the plan, the ledger, the results and the checker's
 decision, each from the system that made it. Integers in fixed units.
 Record is a distinct SHA256 hex of each archived observation.
 
+A record may name the one merge it is for: `Merge` (project, request, commit, base) with `Planned`, an observation of the
+new way's own plan `Of` that commit. Then both have to be whole, and the answer repeats `merge`: it is about that merge
+and no other. Whoever merges pins commit and base ([recorder.md](recorder.md), "One merge").
+
 **What the gate can't see** (`TestReplacementBelievesTheRecorder`): a bar that
 was low from the start, a false build time, one machine under two names, an
 author left out, a delete in the plan that nobody mentioned. There it believes

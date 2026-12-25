@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -23,6 +24,8 @@ type Ask struct {
 	V        int      `json:"v"`
 	Nonce    string   `json:"nonce"`
 	Files    []string `json:"files"`
+	Trees    []string `json:"trees"` // folders with everything in them
+	Lines    []string `json:"lines"` // "/path ^start": the lines that begin so
 	Packages []string `json:"packages"`
 	Units    []string `json:"units"`
 	Users    []string `json:"users"`
@@ -42,11 +45,13 @@ type Seen struct {
 	Agent    *Agent                     `json:"agent"` // the old way on this host; null: never there
 	Failed   []string                   `json:"failed"`
 	Files    map[string]File            `json:"files"`
-	Packages map[string]json.RawMessage `json:"packages"`
+	Trees    map[string]Tree            `json:"trees"`
+	Lines    map[string]*string         `json:"lines"` // hash over them, null: the file can't be read
+	Packages map[string]Package         `json:"packages"`
 	Units    map[string]Unit            `json:"units"`
-	Users    map[string]json.RawMessage `json:"users"`
+	Users    map[string]User            `json:"users"`
 	Groups   map[string]json.RawMessage `json:"groups"`
-	Keys     map[string]json.RawMessage `json:"keys"`
+	Keys     map[string]Key             `json:"keys"`
 	End      string                     `json:"end"`
 }
 
@@ -83,7 +88,9 @@ type Resource struct {
 	Title   string `json:"title"`
 	Name    string `json:"name"`
 	Secret  bool   `json:"secret"`
+	Deep    bool   `json:"deep"`    // a folder with everything in it
 	Running bool   `json:"running"` // a unit that it wants to run
+	Pinned  bool   `json:"pinned"`  // a package that has to be one version, not only there
 }
 
 func (r Resource) String() string { return r.Type + "[" + r.Title + "]" }
@@ -99,6 +106,39 @@ type File struct {
 	Empty bool    `json:"empty"`
 	Hash  *string `json:"sha256"`
 	Own   *string `json:"but_for_its_name"` // the same with the host's own name and addresses taken out
+	// Touched is when somebody last wrote to it or changed its rights, only
+	// where Hash is null: then nothing else shows a new content.
+	Touched int64 `json:"touched,omitempty"`
+}
+
+// Tree is what is inside a folder, by path from there.
+type Tree struct {
+	Unread bool            `json:"unread"` // too many things
+	Inside map[string]File `json:"inside"`
+}
+
+type Package struct {
+	Version *string  `json:"version"` // null: not there
+	Arch    []string `json:"arch"`
+}
+
+type User struct {
+	Shell  *string  `json:"shell"` // null: no such account
+	Home   string   `json:"home"`
+	Group  string   `json:"group"`
+	Groups []string `json:"groups"`
+	UID    int      `json:"uid"`
+	Root   bool     `json:"root"`                // its number is 0
+	Shares []string `json:"shares_its_uid_with"` // other names for the same number
+	Keys   *string  `json:"all_keys"`            // hash over all SSH keys that let him in, with their options
+}
+
+// Key is one SSH key of one user. With is a hash over the options before it:
+// a key that lost its from= or command= is another key.
+type Key struct {
+	Unread bool   `json:"unread"`
+	There  bool   `json:"there"`
+	With   string `json:"with"`
 }
 
 type Unit struct {
@@ -149,7 +189,7 @@ func parseSeen(raw []byte, ask Ask, at Place, now time.Time) (*Seen, error) {
 	if d := now.Sub(time.UnixMicro(int64(s.At * 1e6))); d > maxSkew || d < -maxSkew {
 		return nil, fmt.Errorf("%s: its clock is %s away from mine", at.Name, d.Round(time.Second))
 	}
-	for name, n := range map[string][2]int{"files": {len(ask.Files), len(s.Files)}, "packages": {len(ask.Packages), len(s.Packages)}, "units": {len(ask.Units), len(s.Units)},
+	for name, n := range map[string][2]int{"files": {len(ask.Files), len(s.Files)}, "trees": {len(ask.Trees), len(s.Trees)}, "lines": {len(ask.Lines), len(s.Lines)}, "packages": {len(ask.Packages), len(s.Packages)}, "units": {len(ask.Units), len(s.Units)},
 		"users": {len(ask.Users), len(s.Users)}, "groups": {len(ask.Groups), len(s.Groups)}, "keys": {len(ask.Keys), len(s.Keys)}} {
 		if n[0] != n[1] {
 			return nil, fmt.Errorf("%s: asked for %d %s, got %d", at.Name, n[0], name, n[1])
@@ -232,14 +272,32 @@ func (l *limited) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// askFor makes the questions about everything the old way looks after.
-func askFor(wants []Resource) Ask {
+// askFor makes the questions about everything the old way looks after, and
+// about what the settings want compared in the place of something else.
+func (s *Settings) askFor(wants []Resource) Ask {
 	set := map[string]map[string]bool{}
-	for _, r := range wants {
-		if set[r.Type] == nil {
-			set[r.Type] = map[string]bool{}
+	add := func(kind, name string) {
+		if set[kind] == nil {
+			set[kind] = map[string]bool{}
 		}
-		set[r.Type][r.Name] = true
+		set[kind][name] = true
+	}
+	for _, r := range wants {
+		add(r.Type, r.Name)
+		if r.Deep {
+			add("tree", r.Name)
+		}
+		for _, e := range s.Except {
+			if e.re.MatchString(r.String()) {
+				for _, path := range e.Compare {
+					if strings.Contains(path, " ^") {
+						add("lines", path)
+					} else {
+						add("File", path)
+					}
+				}
+			}
+		}
 	}
 	list := func(t string) []string {
 		out := []string{}
@@ -249,47 +307,104 @@ func askFor(wants []Resource) Ask {
 		sort.Strings(out)
 		return out
 	}
-	return Ask{V: 1, Nonce: nonce(), Files: list("File"), Packages: list("Package"), Units: list("Service"), Users: list("User"), Groups: list("Group"),
+	return Ask{V: 1, Nonce: nonce(), Files: list("File"), Trees: list("tree"), Lines: list("lines"), Packages: list("Package"), Units: list("Service"), Users: list("User"), Groups: list("Group"),
 		Keys: list("Ssh_authorized_key")}
 }
 
-// state is what a host has of one resource, "" if this kind leaves nothing to
-// look at (a command that ran, a key inside a file).
-func state(s *Seen, r Resource) string {
+// thing is one line of a comparison: what it is called and what a host has of
+// it. alike is "" where nothing can be compared with another host, now is
+// everything known of it, to see on the same host whether it was touched.
+type thing struct{ name, alike, now string }
+
+func text(v any) string { raw, _ := json.Marshal(v); return string(raw) }
+
+func fileThing(name string, f File, secret bool) thing {
+	t := thing{name: name}
+	plain := f
+	plain.Own = nil
+	t.now = text(plain)
+	plain.Touched = 0
+	if f.Kind != "-" || f.Hash != nil || secret {
+		t.alike = text(plain)
+	}
+	return t
+}
+
+// things takes one resource apart: a folder with everything in it is many.
+// A kind that leaves nothing to look at (a command that ran) can't be compared.
+func things(s *Seen, r Resource) []thing {
+	one := thing{name: r.String()}
 	switch r.Type {
 	case "File":
-		f := s.Files[r.Name]
-		if f.Kind == "-" && f.Hash == nil && !r.Secret {
-			return "" // there, but nobody can say whether it is the same
+		out := []thing{fileThing(one.name, s.Files[r.Name], r.Secret)}
+		if tree := s.Trees[r.Name]; r.Deep && tree.Unread {
+			out = append(out, thing{name: one.name + "/**", now: "unread"})
+		} else if r.Deep {
+			for path, f := range tree.Inside {
+				out = append(out, fileThing(one.name+"/"+path, f, false))
+			}
 		}
-		f.Own = nil
-		raw, _ := json.Marshal(f)
-		return string(raw)
+		return out
 	case "Package":
-		return string(s.Packages[r.Name])
+		p := s.Packages[r.Name]
+		one.now = text(p)
+		if p.Version != nil && !r.Pinned { // a host built today has today's version
+			some := "some"
+			p.Version = &some
+		}
+		one.alike = text(p)
 	case "User":
-		return string(s.Users[r.Name])
+		u := s.Users[r.Name]
+		one.now = text(u)
+		if u.UID = 0; u.Shell == nil || u.Keys != nil { // the number may differ between hosts; root's may not
+			one.alike = text(u)
+		}
 	case "Group":
-		return string(s.Groups[r.Name])
+		one.now = string(s.Groups[r.Name])
+		one.alike = one.now
 	case "Ssh_authorized_key":
-		return string(s.Keys[r.Name])
+		k := s.Keys[r.Name]
+		one.now = text(k)
+		if !k.Unread {
+			one.alike = one.now
+		}
 	case "Service":
 		u := s.Units[r.Name]
-		return u.Active + "/" + u.Enabled
+		one.alike = u.Active + "/" + u.Enabled // no now: units come and go by themselves, they have a row
 	}
-	return ""
+	return []thing{one}
 }
 
 // states is the short form of everything that stays as it is while nobody
-// touches the host. Units come and go by themselves; they have a row.
-func states(s *Seen) map[string]string {
+// touches the host.
+func (s *Settings) states(seen *Seen) map[string]string {
 	out := map[string]string{}
-	for _, r := range s.Agent.Wants {
-		if v := state(s, r); v != "" && r.Type != "Service" {
-			out[r.String()] = sum([]byte(v))[:16]
+	for _, r := range seen.Agent.Wants {
+		for _, t := range things(seen, r) {
+			if e := s.exception(t.name); t.now != "" && (e == nil || !e.Moves) {
+				out[t.name] = sum([]byte(t.now))[:16]
+			}
 		}
 	}
+	for path, f := range seen.Files { // what is compared in the place of a command
+		name := "File[" + path + "]"
+		if e := s.exception(name); out[name] == "" && (e == nil || !e.Moves) {
+			out[name] = sum([]byte(fileThing(name, f, false).now))[:16]
+		}
+	}
+	for q, h := range seen.Lines {
+		out["lines of "+q] = sum([]byte(text(h)))[:16]
+	}
 	return out
+}
+
+func (s *Settings) exception(name string) *Exception {
+	for i := range s.Except {
+		if s.Except[i].re.MatchString(name) {
+			return &s.Except[i]
+		}
+	}
+	return nil
 }
 
 // butForItsName: two hosts' files that differ only in the host's own name.
@@ -298,30 +413,92 @@ func butForItsName(a, b File) bool {
 		return false
 	}
 	a.Hash, a.Own, b.Hash, b.Own = nil, nil, nil, nil
+	a.Touched, b.Touched = 0, 0
+	return a == b
+}
+
+// alikeBut says whether two files are the same but for what may differ. Two
+// files whose content nobody can read are not the same.
+func alikeBut(a, b File, may []string) bool {
+	if !slices.Contains(may, "content") {
+		if a.Kind == "-" && (a.Hash == nil || b.Hash == nil) {
+			return false
+		}
+		if a.Hash != nil && b.Hash != nil && *a.Hash != *b.Hash && !(a.Own != nil && b.Own != nil && *a.Own == *b.Own) {
+			return false
+		}
+	}
+	a.Hash, a.Own, a.Touched, b.Hash, b.Own, b.Touched = nil, nil, 0, nil, nil, 0
+	if slices.Contains(may, "mode") {
+		a.Mode, b.Mode = "", ""
+	}
 	return a == b
 }
 
 // missing lists what the old way looks after and the rebuilt host doesn't have
-// just like it. A kind that can't be compared counts as missing: whoever knows
-// better writes the reason into the settings.
+// just like it, or has beyond it inside a folder that is looked after as a
+// whole. A thing that can't be compared counts as missing: whoever knows better
+// writes the reason into the settings, and there what to compare in its place.
 func (s *Settings) missing(old, rebuilt *Seen) []string {
 	out := []string{}
-next:
-	for _, r := range old.Agent.Wants {
-		a, b := state(old, r), state(rebuilt, r)
-		if a != "" && a == b || a != "" && r.Type == "File" && butForItsName(old.Files[r.Name], rebuilt.Files[r.Name]) {
-			continue
+	say := func(name, why string) {
+		if line := name + " " + why; !slices.Contains(out, line) {
+			out = append(out, line)
 		}
-		for _, e := range s.Except {
-			if e.re.MatchString(r.String()) {
-				continue next
+	}
+	same := func(name string, a, b File, x, y string) {
+		e := s.exception(name)
+		switch {
+		case x != "" && x == y || butForItsName(a, b):
+		case e != nil && len(e.MayDiffer) == 0:
+		case e != nil && a.Kind != "" && alikeBut(a, b, e.MayDiffer):
+		case x == "" && alikeBut(a, b, []string{"content"}):
+			say(name, "can't be compared")
+		default:
+			say(name, "differs")
+		}
+	}
+	for _, r := range old.Agent.Wants {
+		mine, theirs := things(old, r), map[string]thing{}
+		for _, t := range things(rebuilt, r) {
+			theirs[t.name] = t
+		}
+		files := func(seen *Seen, name string) File {
+			if r.Type != "File" {
+				return File{}
+			}
+			if path, inside := strings.CutPrefix(name, r.String()+"/"); inside {
+				if f, ok := seen.Trees[r.Name].Inside[path]; ok {
+					return f
+				}
+				return File{Kind: "absent"}
+			}
+			return seen.Files[r.Name]
+		}
+		for _, t := range mine {
+			same(t.name, files(old, t.name), files(rebuilt, t.name), t.alike, theirs[t.name].alike)
+			delete(theirs, t.name)
+		}
+		for name := range theirs {
+			if e := s.exception(name); e == nil || len(e.MayDiffer) > 0 {
+				say(name, "is only on the rebuilt one")
 			}
 		}
-		why := "differs"
-		if a == "" {
-			why = "can't be compared"
+		if e := s.exception(r.String()); e != nil {
+			for _, path := range e.Compare {
+				if strings.Contains(path, " ^") {
+					if x, y := old.Lines[path], rebuilt.Lines[path]; x == nil || y == nil || *x != *y {
+						say(r.String(), "differs in "+path)
+					}
+					continue
+				}
+				a, b := old.Files[path], rebuilt.Files[path]
+				x := fileThing(path, a, false)
+				if x.alike == "" || a.Kind == "absent" || x.alike != fileThing(path, b, false).alike && !butForItsName(a, b) {
+					say(r.String(), "differs in "+path)
+				}
+			}
 		}
-		out = append(out, r.String()+" "+why)
 	}
 	sort.Strings(out)
 	return out

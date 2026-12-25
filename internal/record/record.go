@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -21,10 +22,12 @@ type Recorder struct {
 	eyes  Eyes
 	forge interface {
 		Find(ctx context.Context, host string) (*Switch, error)
-		open(ctx context.Context, host string) (string, map[string]any, []mergeRequest, error)
+		open(ctx context.Context, host string) (string, string, map[string]any, []mergeRequest, error)
 	}
 	bell interface {
 		value(ctx context.Context, query string) (int64, error)
+		loaded(ctx context.Context, rule string) error
+		heads(ctx context.Context, book string) (map[string]int, error)
 		host(Ring) string
 		check(context.Context, Ring) error
 	}
@@ -55,6 +58,7 @@ type Card struct {
 // Look is one whole look at a host.
 type Look struct {
 	State   string           `json:"state"` // on, off, or between
+	Odd     []string         `json:"odd,omitempty"`
 	Machine string           `json:"machine"`
 	Boot    string           `json:"boot"`
 	Catalog string           `json:"catalog"`
@@ -68,6 +72,14 @@ type Look struct {
 	Gaps    []string         `json:"gaps,omitempty"` // what could not be measured, and why
 
 	states map[string]string
+}
+
+// where says in which state the old way is, and why it is neither.
+func (l *Look) where() string {
+	if len(l.Odd) > 0 {
+		return l.State + " (" + cut(strings.Join(l.Odd, "; ")) + ")"
+	}
+	return l.State
 }
 
 // Rebuilt is what was seen on the host that never had the old way.
@@ -112,6 +124,13 @@ func (r *Recorder) run(ctx context.Context, host string, f func(*Book, Host) err
 		return err
 	}
 	defer b.close()
+	heads, err := r.bell.heads(ctx, filepath.Base(r.set.Book))
+	if err != nil {
+		return err
+	}
+	if err := b.whole(heads); err != nil {
+		return err
+	}
 	return f(b, h)
 }
 
@@ -132,14 +151,14 @@ func (r *Recorder) steady(f func() error) error {
 // state of each of those things. Both answers must be about the same thing.
 func (r *Recorder) see(ctx context.Context, name string, h Host) (*Seen, error) {
 	at := Place{Name: name, Address: h.Address, Alias: h.Alias}
-	first, err := r.eyes.Look(ctx, at, askFor(nil))
+	first, err := r.eyes.Look(ctx, at, r.set.askFor(nil))
 	if err != nil {
 		return nil, err
 	}
 	if first.Agent == nil {
 		return nil, no("%s: the old way isn't there at all", name)
 	}
-	s, err := r.eyes.Look(ctx, at, askFor(first.Agent.Wants))
+	s, err := r.eyes.Look(ctx, at, r.set.askFor(first.Agent.Wants))
 	if err != nil {
 		return nil, err
 	}
@@ -195,7 +214,7 @@ func (r *Recorder) look(ctx context.Context, name string, h Host) (*Look, *Seen,
 		return nil, nil, err
 	}
 	a := s.Agent
-	l := &Look{State: of(a), Machine: s.Machine, Boot: s.Boot, Catalog: a.Catalog, HostAt: s.At, Start: a.Startable, Run: a.Run, Rows: map[string]int64{}, states: states(s)}
+	l := &Look{State: of(a), Machine: s.Machine, Boot: s.Boot, Catalog: a.Catalog, HostAt: s.At, Start: a.Startable, Run: a.Run, Rows: map[string]int64{}, Odd: a.Odd, states: r.set.states(s)}
 	for _, w := range a.Wants {
 		switch {
 		case w.Type == "Service" && s.Units[w.Name].Active == "active":
@@ -214,7 +233,14 @@ func (r *Recorder) look(ctx context.Context, name string, h Host) (*Look, *Seen,
 		l.Rows["changed"] = 0
 	}
 	for _, row := range r.set.Rows {
-		v, err := r.bell.value(ctx, strings.ReplaceAll(row.Query, "{host}", name))
+		var err error
+		if row.Rule != "" {
+			err = r.bell.loaded(ctx, row.Rule)
+		}
+		var v int64
+		if err == nil {
+			v, err = r.bell.value(ctx, strings.NewReplacer("{host}", name, "{address}", bare(h.Address)).Replace(row.Query))
+		}
 		if err != nil {
 			l.Gaps = append(l.Gaps, row.Name+": "+err.Error())
 			continue
@@ -232,7 +258,7 @@ func (r *Recorder) look(ctx context.Context, name string, h Host) (*Look, *Seen,
 }
 
 func (r *Recorder) compare(ctx context.Context, l *Look, old *Seen, at Place) string {
-	b, err := r.eyes.Look(ctx, at, askFor(old.Agent.Wants))
+	b, err := r.eyes.Look(ctx, at, r.set.askFor(old.Agent.Wants))
 	switch {
 	case err != nil:
 		return err.Error()
@@ -252,7 +278,7 @@ func (r *Recorder) compare(ctx context.Context, l *Look, old *Seen, at Place) st
 func (r *Recorder) Lock(ctx context.Context, host string) (any, error) {
 	var out *Entry
 	err := r.run(ctx, host, func(b *Book, h Host) error {
-		_, _, found, err := r.forge.open(ctx, host)
+		_, _, _, found, err := r.forge.open(ctx, host)
 		if err != nil {
 			return err
 		}
@@ -265,7 +291,7 @@ func (r *Recorder) Lock(ctx context.Context, host string) (any, error) {
 			return err
 		}
 		if l.State != "on" {
-			return no("%s: the old way is %s, a scorecard is measured while it works", host, l.State)
+			return no("%s: the old way is %s, a scorecard is measured while it works", host, l.where())
 		}
 		if _, ok := l.Rows["changed"]; !ok {
 			return no("%s: %s", host, l.Gaps[0])
@@ -295,6 +321,11 @@ func (r *Recorder) Lock(ctx context.Context, host string) (any, error) {
 				return no("%s isn't well: %s is %d", host, row.Name, v)
 			}
 			put(row.Name, row.Direction, v)
+		}
+		for _, e := range b.all {
+			if e.Card != nil && e.Host != host && e.Card.Machine == c.Machine && r.now().Sub(e.At) < cardAge {
+				return no("%s is the machine that I know as %s", host, e.Host)
+			}
 		}
 		if last := b.card(host); last != nil && r.now().Sub(last.At) < cardAge {
 			for name, base := range last.Card.Rows {
@@ -424,7 +455,7 @@ func (r *Recorder) record(ctx context.Context, b *Book, host string, h Host) (*s
 		return nil, no("%s was changed since the scorecard: %s", host, cut(strings.Join(moved, ", ")))
 	}
 	if now.State != "off" {
-		return nil, no("%s: the old way is %s, it has to be off when I sign", host, now.State)
+		return nil, no("%s: the old way is %s, it has to be off when I sign", host, now.where())
 	}
 
 	at := r.now().UTC()
@@ -443,8 +474,9 @@ func (r *Recorder) record(ctx context.Context, b *Book, host string, h Host) (*s
 		}
 		switch {
 		case e.Host != host || e.At.Before(sw.Built):
+		case e.Ring != nil && e.Ring.StartsAt.Before(sw.Built): // one that somebody forgot: it rang for something else
 		case e.Ring != nil:
-			w.Alarm = score.Observation{At: e.At, Record: e.hash, Pass: true, Of: w.New}
+			w.Alarm = score.Observation{At: e.At, Record: e.hash, Pass: true, Of: host + "/bell"}
 		case e.Look == nil:
 		case e.Look.Machine != c.Machine || e.Look.Catalog != c.Catalog:
 			off, back, compared = nil, nil, nil // something else ran in between
@@ -457,10 +489,14 @@ func (r *Recorder) record(ctx context.Context, b *Book, host string, h Host) (*s
 			back = e
 		}
 	}
-	if back != nil {
+	tried := back != nil && compared != nil && compared.Seq > back.Seq // off, on, and off again
+	if tried {
 		w.Rollback = score.Observation{At: back.At, Record: back.hash, Pass: true, Of: w.Old}
 	}
 	w.Results = map[string]*int64{}
+	if tried && compared.Look.Run != nil && now.Run != nil && !now.Run.Dry && now.Run.Time != compared.Look.Run.Time {
+		return nil, no("%s: the old way ran while it was off", host)
+	}
 	if compared != nil {
 		w.Compared = compared.At
 		for name, base := range w.Card { // the worse of then and now
@@ -475,7 +511,7 @@ func (r *Recorder) record(ctx context.Context, b *Book, host string, h Host) (*s
 			w.Results[name] = &v
 		}
 		if then := compared.Look.Rebuilt; then != nil && now.Rebuilt != nil {
-			w.Restore = score.Observation{At: compared.At, Record: compared.hash, Pass: now.Rebuilt.Machine == then.Machine, Of: host}
+			w.Restore = score.Observation{At: compared.At, Record: compared.hash, Pass: now.Rebuilt.Machine == then.Machine, Of: host + "/rebuilt"}
 		}
 	}
 	if v := sw.Review; v != nil {
@@ -484,7 +520,7 @@ func (r *Recorder) record(ctx context.Context, b *Book, host string, h Host) (*s
 	}
 
 	// Last look: nothing may have moved while I read.
-	s, err := r.eyes.Look(ctx, Place{Name: host, Address: h.Address, Alias: h.Alias}, askFor(nil))
+	s, err := r.eyes.Look(ctx, Place{Name: host, Address: h.Address, Alias: h.Alias}, r.set.askFor(nil))
 	if err != nil {
 		return nil, err
 	}
@@ -498,9 +534,12 @@ func (r *Recorder) record(ctx context.Context, b *Book, host string, h Host) (*s
 	if again.Digest(r.set.Forge.Project, host) != digest {
 		return nil, no("!%d changed while I looked", sw.MR)
 	}
-	w.Parked, w.Off, w.Startable, w.Fenced = r.now().UTC(), true, s.Agent.Startable, true
-	w.Writer = w.New // the old way refuses, and the runner's plan names the only other one
-	act.Lookups = r.lookups(b, host, back != nil, at)
+	// Only what was seen: the old way is off, could start, and refuses. Who writes
+	// from now on nobody can see before the merge, so Writer stays empty.
+	w.Parked, w.Off, w.Startable, w.Fenced = r.now().UTC(), of(s.Agent) == "off", s.Agent.Startable, s.Agent.Lock
+	w.Merge = &score.Merge{Project: r.set.Forge.Project, Request: sw.MR, Commit: sw.Commit, Base: sw.Main}
+	w.Planned = &score.Observation{At: sw.PlanAt, Record: sw.PlanSum, Pass: true, Of: sw.Commit}
+	act.Lookups = r.lookups(b, host, tried, at)
 
 	act.At = r.now().UTC()
 	payload, err := score.SwapPayload(*act)
@@ -580,6 +619,13 @@ func (r *Recorder) lookups(b *Book, host string, tried bool, now time.Time) []sc
 // Alertmanager. Whoever may call it can make it look, not what it sees.
 func (r *Recorder) Serve() http.Handler {
 	mux := http.NewServeMux()
+	// The last line's number and hash go to Prometheus: outside the book, so that a
+	// tail that is cut off is missed.
+	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, _ *http.Request) {
+		if seq, hash, err := r.set.head(); err == nil && seq > 0 {
+			fmt.Fprintf(w, "# TYPE %s gauge\n%s{book=%q,hash=%q} %d\n", headMetric, headMetric, filepath.Base(r.set.Book), hash, seq)
+		}
+	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })
 	for verb, f := range map[string]func(context.Context, string) (any, error){"lock": r.Lock, "look": r.Look, "record": r.Record} {
 		mux.HandleFunc("POST /"+verb+"/{host}", func(w http.ResponseWriter, req *http.Request) {

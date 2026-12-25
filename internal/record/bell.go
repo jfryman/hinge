@@ -114,6 +114,73 @@ func (b *Bell) check(ctx context.Context, r Ring) error {
 	return errors.New("Alertmanager has no such alert, or it is silenced")
 }
 
+// loaded says whether this alert is there and working: a bell path that works
+// is worth nothing for a rule that nobody loaded.
+func (b *Bell) loaded(ctx context.Context, rule string) error {
+	var out struct {
+		Status string `json:"status"`
+		Data   struct {
+			Groups []struct {
+				Rules []struct {
+					Name   string `json:"name"`
+					Health string `json:"health"`
+				} `json:"rules"`
+			} `json:"groups"`
+		} `json:"data"`
+	}
+	if err := b.get(ctx, b.set.Bell.Prometheus, "/api/v1/rules", url.Values{"type": {"alert"}, "rule_name[]": {rule}}, &out); err != nil {
+		return err
+	}
+	n := 0
+	for _, g := range out.Data.Groups {
+		for _, r := range g.Rules {
+			if r.Name != rule {
+				continue
+			}
+			if r.Health != "ok" {
+				return fmt.Errorf("the alert %s is loaded but %s", rule, r.Health)
+			}
+			n++
+		}
+	}
+	if out.Status != "success" || n == 0 {
+		return fmt.Errorf("no alert %s is loaded", rule)
+	}
+	return nil
+}
+
+// heads is what Prometheus remembers of the book: each last line it ever
+// scraped here, hash to number. Whoever cuts the book's tail can't cut that.
+func (b *Bell) heads(ctx context.Context, book string) (map[string]int, error) {
+	var out struct {
+		Status string `json:"status"`
+		Data   struct {
+			Type   string `json:"resultType"`
+			Result []struct {
+				Metric map[string]string `json:"metric"`
+				Value  [2]any            `json:"value"`
+			} `json:"result"`
+		} `json:"data"`
+	}
+	q := fmt.Sprintf("max by (hash) (max_over_time(%s{book=%s}[10d]))", headMetric, strconv.Quote(book))
+	if err := b.get(ctx, b.set.Bell.Prometheus, "/api/v1/query", url.Values{"query": {q}}, &out); err != nil {
+		return nil, err
+	}
+	if out.Status != "success" || out.Data.Type != "vector" {
+		return nil, errors.New("Prometheus: no answer about the book")
+	}
+	heads := map[string]int{}
+	for _, r := range out.Data.Result {
+		text, _ := r.Value[1].(string)
+		n, err := strconv.Atoi(text)
+		if err != nil || r.Metric["hash"] == "" {
+			return nil, errors.New("Prometheus: an odd line about the book")
+		}
+		heads[r.Metric["hash"]] = n
+	}
+	return heads, nil
+}
+
 func parseRings(raw []byte) ([]Ring, error) {
 	var in struct {
 		Alerts []Ring `json:"alerts"`

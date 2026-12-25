@@ -86,7 +86,43 @@ func openBook(set *Settings, sign func(context.Context, []byte) ([]byte, error),
 
 var errBusy = no("somebody else is being recorded right now, try again")
 
+const (
+	headMetric = "swap_record_book_head"
+	maxBook    = 16 << 20
+)
+
+// whole says whether the book still has every line that Prometheus has seen
+// at its end: a tail that somebody cut off is missed there.
+func (b *Book) whole(heads map[string]int) error {
+	for hash, n := range heads {
+		if n < 1 || n > len(b.all) || b.all[n-1].hash != hash {
+			return fmt.Errorf("the book has lost or changed line %d, which I had written: put it aside and begin a new one under another name", n)
+		}
+	}
+	return nil
+}
+
+// head is the last whole line, for the metric. No lock: it only reads.
+func (s *Settings) head() (seq int, hash string, err error) {
+	raw, err := os.ReadFile(filepath.Join(s.Book, "book.jsonl"))
+	if err != nil {
+		return 0, "", err
+	}
+	end := bytes.LastIndexByte(raw, '\n')
+	if end < 0 {
+		return 0, "", nil
+	}
+	var e Entry
+	if err := json.Unmarshal(raw[bytes.LastIndexByte(raw[:end], '\n')+1:end], &e); err != nil {
+		return 0, "", err
+	}
+	return e.Seq, sum(e.payload()), nil
+}
+
 func (b *Book) read(now time.Time) error {
+	if i, err := b.f.Stat(); err != nil || i.Size() > maxBook {
+		return errors.Join(errors.New("the book is too big to read"), err)
+	}
 	raw, err := os.ReadFile(b.f.Name())
 	if err != nil {
 		return err

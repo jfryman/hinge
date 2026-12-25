@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `hinge score --replacement`: a record may name its one merge (`Merge`, `Planned`); the answer repeats it.
 - `swap-record`: the independent recorder that `hinge score --replacement` asks
   for. `lock`, `look`, `record` take a host's name and nothing else; it reads the
   host, the forge, the bells and the second reader itself. See `lode/recorder.md`.
