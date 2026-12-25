@@ -29,6 +29,7 @@ A door turns on a hinge: the name is a nod to one-way and two-way doors.
 | `hinge backtest <repo-url>` | works: evaluates merged changes, links later fixes and reverts |
 | `hinge score` | works, used by nothing yet: risk 0-100 and proof F-S for any action, from a signed rule book; [score.md](score.md) |
 | `hinge lookup` | works: files and checks of a merge, as facts for `hinge score` (GET only) |
+| `swap-record` | tried in a lab, runs nowhere: measures a replacement itself and signs it for `hinge score --replacement`; [recorder.md](recorder.md) |
 | Audit log | hash-chained JSON lines; `hinge audit verify` |
 | Merging, webhooks, status posting | not built. This build cannot write to a forge |
 | Releases | none yet |

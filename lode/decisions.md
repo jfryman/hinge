@@ -31,6 +31,8 @@
 | D25 | **Weights and needs live in a rule book that a person signs; what paths and commands mean lives in the areas file** | The numbers are policy and his. The areas are knowledge about places and change often; they need protection, not a signature for each line |
 | D26 | **The answer names the hash of the areas, and a book can pin it; lookups speak for their own sources; a second check comes from a named login** | An independent check of the score got through at each of these places: one edited line in the areas made a delete free under the same signed book, a lookup could speak as any source, and "helper" counted as somebody else than "agent:helper" |
 | D27 | **A book has to name its areas, and the areas say who alone may state a fact (`states`)** | With the line left out, D26 was a choice of whoever wrote the book. And a word search in a log took a secret that a person had typed for one the agent had made, because the agent had quoted the command: its delete needed no second check. Who made a thing comes from a record or stays unknown |
+| D28 | **The recorder of a replacement is a program of its own that takes a host's name and nothing else** | A recorder that signs what it is handed is no recorder: with a valid signature seven tricks got a yes. It records and refuses to sign what doesn't fit; the judging stays in `hinge score`, so nobody both sees and decides |
+| D29 | **The recorder leaves empty what nobody could see, also when the gate then says no to an honest swap** | Its first version signed "the new one writes" and "restored" as constants. A signature under a sentence that nobody saw makes all others worth less. If the gate asks for too much, the rule is changed in the open, by the owner |
 
 ## Open questions for the maintainer
 

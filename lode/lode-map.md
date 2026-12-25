@@ -8,6 +8,7 @@
 | [facts.md](facts.md) | the fact model: what is fetched, from where, and what is never trusted |
 | [policy.md](policy.md) | policy file format, scoring, floors, tiers, ceilings, decision output, checklist |
 | [score.md](score.md) | `hinge score`: risk and proof for any action, from a signed rule book; facts, ladders, ways through, checker interface |
+| [recorder.md](recorder.md) | `swap-record`: the witness of a one-for-one replacement: what it reads, why that is hard to fake, what it can't see |
 | [threat-model.md](threat-model.md) | how small or old models fail, and the control for each |
 | [backtest.md](backtest.md) | how to back-test a policy and read the result |
 | [decisions.md](decisions.md) | decisions, references, open questions for the maintainer |
