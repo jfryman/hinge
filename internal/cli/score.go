@@ -4,14 +4,17 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -74,12 +77,16 @@ func runScore(ctx context.Context, args []string, env Env) error {
 	explain := fs.Bool("explain", false, "add the facts, the points and what each part of the risk has and needs")
 	swap := fs.Bool("replacement", false, "read one replacement action with --book; shadow only")
 	toSign := fs.String("to-sign", "", "with --replacement: print the bytes a recorder signs, card or snapshot, and no score")
+	lookupCache := fs.String("lookup-cache", "", "absolute cache directory passed to each live lookup")
 	batch := fs.Bool("batch", false, "score recorded actions, one JSON object a line, oldest first")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *areasPath == "" || (*batch || *swap) != (*bookPath != "") || (*swap && *batch) || (*toSign != "" && (!*swap || *toSign != "card" && *toSign != "snapshot")) {
 		return usageError("--areas <file> is required, and --book <file> with --batch or --replacement")
+	}
+	if *lookupCache != "" && (*batch || *swap || !filepath.IsAbs(*lookupCache)) {
+		return usageError("--lookup-cache needs an absolute path and live scoring")
 	}
 	raw, err := os.ReadFile(*areasPath)
 	if err != nil {
@@ -153,7 +160,20 @@ func runScore(ctx context.Context, args []string, env Env) error {
 	}
 	act := &score.Action{At: env.Now(), Digest: q.Command.Digest, Class: q.Command.Class, Target: q.Command.Target,
 		Words: strings.Join(q.Command.Argv, " "), Asker: q.Asker.Subject, Owner: q.Asker.Owner}
-	lookup(ctx, areas, q, act, env)
+	var programs []score.Program
+	for _, p := range areas.Lookups {
+		if ok, _ := path.Match(p.Class, act.Class); ok {
+			programs = append(programs, p)
+		}
+	}
+	if len(programs) > 0 {
+		if len(book.LookupFiles) == 0 {
+			fmt.Fprintln(env.Stderr, "hinge: lookup programs are unsigned")
+		} else if err := checkLookups(programs, book.LookupFiles); err != nil {
+			return err
+		}
+	}
+	lookup(ctx, programs, q, act, *lookupCache, env)
 	if act.Day != nil {
 		act.Lookups = append(act.Lookups, new(score.Ledger).Look(areas, act))
 	}
@@ -165,18 +185,53 @@ func runScore(ctx context.Context, args []string, env Env) error {
 	return json.NewEncoder(env.Stdout).Encode(a)
 }
 
+// Check the entire named set before starting any lookup. The installation
+// must be read-only to parties that are not trusted to supply facts.
+func checkLookups(programs []score.Program, files map[string]string) error {
+	for _, p := range programs {
+		name := p.Run[0]
+		if _, ok := files[name]; !ok {
+			return fmt.Errorf("lookup executable %q is not named by the book", name)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		info, err := os.Stat(name)
+		if err != nil {
+			return fmt.Errorf("lookup file %q: %w", name, err)
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("lookup file %q is not a regular file", name)
+		}
+		f, err := os.Open(name)
+		if err != nil {
+			return fmt.Errorf("lookup file %q: %w", name, err)
+		}
+		hash := sha256.New()
+		_, err = io.Copy(hash, f)
+		f.Close()
+		if err != nil {
+			return fmt.Errorf("lookup file %q: %w", name, err)
+		}
+		if fmt.Sprintf("%x", hash.Sum(nil)) != files[name] {
+			return fmt.Errorf("lookup file %q does not match the hash named by the book", name)
+		}
+	}
+	return nil
+}
+
 // lookup runs the programs for this class. One that fails, is late or answers
 // nonsense has found nothing, and nothing counts as the worst.
-func lookup(ctx context.Context, areas *score.Areas, q question, act *score.Action, env Env) {
+func lookup(ctx context.Context, programs []score.Program, q question, act *score.Action, cache string, env Env) {
 	in, _ := json.Marshal(map[string]any{"command": q.Command, "asker": q.Asker})
 	ctx, stop := context.WithTimeout(ctx, lookupTime)
 	defer stop()
-	for _, p := range areas.Lookups {
-		if ok, _ := path.Match(p.Class, act.Class); !ok || len(p.Run) == 0 {
-			continue
-		}
+	childEnv := []string{"PATH=/usr/bin:/bin"}
+	if cache != "" {
+		childEnv = append(childEnv, "HINGE_LOOKUP_CACHE="+cache)
+	}
+	for _, p := range programs {
 		cmd := exec.CommandContext(ctx, p.Run[0], p.Run[1:]...)
-		cmd.Stdin, cmd.Env, cmd.WaitDelay = bytes.NewReader(in), []string{"PATH=/usr/bin:/bin"}, time.Second
+		cmd.Stdin, cmd.Env, cmd.WaitDelay = bytes.NewReader(in), childEnv, time.Second
 		out, err := cmd.Output()
 		var f found
 		if err == nil {
