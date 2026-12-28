@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -28,13 +29,14 @@ func gradeRank(g string) int {
 // is signed, in force and well written is the checker's business; the score
 // names the hash of the text it worked with.
 type Book struct {
-	Steps   []Step            // by risk, lowest first; above the last one the owner is asked
-	Kinds   map[string]string // a grade, or AsksMe
-	Points  map[string]int    // "undo.none" -> 30
-	Left    map[string]int    // "copy.restored" -> 1: rungs left to the top once this was shown (A is 1 below S)
-	Hash    string
-	Areas   string // sha256 of the bytes of the areas file it was signed with
-	Version int
+	Steps       []Step            // by risk, lowest first; above the last one the owner is asked
+	Kinds       map[string]string // a grade, or AsksMe
+	Points      map[string]int    // "undo.none" -> 30
+	Left        map[string]int    // "copy.restored" -> 1: rungs left to the top once this was shown (A is 1 below S)
+	Hash        string
+	Areas       string            // sha256 of the bytes of the areas file it was signed with
+	LookupFiles map[string]string // absolute file path -> sha256 of its bytes
+	Version     int
 }
 
 // Step is one line "risk up to N needs proof X".
@@ -49,6 +51,7 @@ var (
 	reWeight = regexp.MustCompile(`^weight ([a-z][a-z0-9.-]*) (-?\d{1,3})$`)
 	reProof  = regexp.MustCompile(`^proof ([a-z][a-z0-9.-]*) gives ([FDCBAS])$`)
 	reAreas  = regexp.MustCompile(`^areas sha256:([0-9a-f]{64})$`)
+	reLookup = regexp.MustCompile(`^lookup sha256:([0-9a-f]{64}) (.+)$`)
 	reHead   = regexp.MustCompile(`^rule book (\d{1,4})$`)
 	reOther  = regexp.MustCompile(`^(follows|owner|from|until|risk above asks me$|autonomous agents|directed agents|rule |  )`)
 )
@@ -58,7 +61,7 @@ var (
 // error: a typo must not drop a line quietly.
 func ParseBook(text string) (*Book, error) {
 	sum := sha256.Sum256([]byte(text))
-	b := &Book{Kinds: map[string]string{}, Points: map[string]int{}, Left: map[string]int{}, Hash: hex.EncodeToString(sum[:])}
+	b := &Book{Kinds: map[string]string{}, Points: map[string]int{}, Left: map[string]int{}, Hash: hex.EncodeToString(sum[:]), LookupFiles: map[string]string{}}
 	var errs []error
 	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
 	above := false
@@ -87,6 +90,15 @@ func ParseBook(text string) (*Book, error) {
 				bad("line %d: the areas are there twice", i+1)
 			}
 			b.Areas = m[1]
+		} else if m := reLookup.FindStringSubmatch(line); m != nil {
+			name := m[2]
+			if !filepath.IsAbs(name) || filepath.Clean(name) != name || strings.TrimSpace(name) != name || strings.ContainsAny(name, "\x00\r") {
+				bad("line %d: lookup path %q must be a clean absolute path", i+1, name)
+			} else if _, twice := b.LookupFiles[name]; twice {
+				bad("line %d: lookup file %q is named twice", i+1, name)
+			} else {
+				b.LookupFiles[name] = m[1]
+			}
 		} else if line != "" && !reOther.MatchString(line) {
 			bad("line %d is not a line of a rule book: %.60q", i+1, line)
 		}

@@ -195,3 +195,93 @@ func TestScoreBatch(t *testing.T) {
 		t.Error("a field that nobody knows was taken")
 	}
 }
+
+func TestNamedLookupFiles(t *testing.T) {
+	for _, mode := range []string{"match", "changed executable", "missing executable", "missing entry", "changed dependency", "directory", "duplicate", "changed symlink target"} {
+		t.Run(mode, func(t *testing.T) {
+			areas := withLookup(t, `echo '{}' ; : > "$(dirname "$0")/ran"`)
+			prog := filepath.Join(filepath.Dir(areas), "look")
+			dep := prog + ".data"
+			if err := os.WriteFile(dep, []byte("good"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			raw, _ := os.ReadFile(areas)
+			entry := func(file string) string {
+				data, err := os.ReadFile(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return fmt.Sprintf("lookup sha256:%x %s\n", sha256.Sum256(data), file)
+			}
+			text := regexp.MustCompile(`(?m)^areas .*$`).ReplaceAllString(exampleText(t), fmt.Sprintf("areas sha256:%x", sha256.Sum256(raw)))
+			text = strings.TrimRight(text, "\n") + "\n" + entry(dep)
+			if mode != "missing entry" {
+				text += entry(prog)
+			}
+			switch mode {
+			case "changed executable":
+				if err := os.WriteFile(prog, []byte("#!/bin/sh\necho '{}' # changed\n"), 0700); err != nil {
+					t.Fatal(err)
+				}
+			case "missing executable":
+				if err := os.Rename(prog, prog+".away"); err != nil {
+					t.Fatal(err)
+				}
+			case "changed dependency":
+				if err := os.WriteFile(dep, []byte("different"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "directory":
+				if err := os.Rename(dep, dep+".away"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(dep, 0700); err != nil {
+					t.Fatal(err)
+				}
+			case "duplicate":
+				text += entry(prog)
+			case "changed symlink target":
+				if err := os.Rename(prog, prog+".old"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(dep, prog); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, errs, code := ask(t, areas, map[string]any{"text": text})
+			if mode == "match" {
+				if code != 0 || errs != "" {
+					t.Fatalf("exit %d: %s", code, errs)
+				}
+			} else {
+				want := prog
+				if mode == "changed dependency" || mode == "directory" {
+					want = dep
+				}
+				if _, err := os.Stat(filepath.Join(filepath.Dir(areas), "ran")); !os.IsNotExist(err) {
+					t.Fatalf("lookup must not run on rejection; stat returned %v", err)
+				}
+				if code == 0 || !strings.Contains(errs, want) {
+					t.Fatalf("exit %d: wanted refusal naming %s, got %s", code, want, errs)
+				}
+			}
+		})
+	}
+}
+
+func TestLookupCacheFlag(t *testing.T) {
+	areas := withLookup(t, `[ "$HINGE_LOOKUP_CACHE" = "/separate cache" ] && [ -z "$UNRELATED" ] && echo '{}'`)
+	raw, _ := os.ReadFile(areas)
+	book := regexp.MustCompile(`(?m)^areas .*$`).ReplaceAllString(exampleText(t), fmt.Sprintf("areas sha256:%x", sha256.Sum256(raw)))
+	var q question
+	q.Text, q.Command.Digest, q.Command.Class = book, "d1", "file.delete"
+	in, _ := json.Marshal(q)
+	t.Setenv("UNRELATED", "must not reach lookup")
+	var out, errs bytes.Buffer
+	code := Run(context.Background(), []string{"score", "--areas", areas, "--lookup-cache", "/separate cache"}, Env{
+		Stdin: bytes.NewReader(in), Stdout: &out, Stderr: &errs,
+	})
+	if code != 0 || strings.Count(errs.String(), "unsigned") != 1 || strings.Count(errs.String(), "\n") != 1 {
+		t.Fatalf("exit %d: %s", code, errs.String())
+	}
+}

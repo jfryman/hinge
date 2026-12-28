@@ -78,8 +78,35 @@ Whoever can write them can lower a score. So every answer names the hash of
 the areas (`areas`), and a book names the areas it was signed with, in a line
 of its own: `areas sha256:<hex>`, over the bytes of the file. Other areas, or a
 book without that line, are an error and no score, in `--batch` too. A comment
-more in the areas needs a new line in the book. The lookup programs have no
-hash yet.
+more in the areas needs a new line in the book.
+
+For live scoring, repeat `lookup sha256:<hex> /absolute/path` in the book
+for each executable and each additional file to pin. Use the exact clean
+absolute path written in `run[0]`. When any lookup matches, hinge checks
+that every matching executable is listed and verifies every listed file
+before starting any lookup. A mismatch, missing entry or unreadable file is
+an error, with no score or lookup facts. A legacy book still runs lookups,
+with one unsigned warning per live scoring request that uses them.
+Batch and replacement scoring do not start lookup programs.
+
+The digest covers the file bytes, following symlinks, not file metadata,
+and is not a sandbox or an automatic dependency scan. Trust boundaries:
+
+| Change | Result |
+| --- | --- |
+| Changed bytes at the executable path | Refused |
+| Missing executable or different-byte symlink target | Refused |
+| Executable name resolved by the process search path | Refused for pinned books: entry paths must be absolute |
+| Changed named local import or interpreter | Refused if pinned; the operator must name the actual file used |
+| Unlisted imports, import resolution, bytecode caches, native libraries and helper tools | Not checked; keep the runtime and its search roots trusted and read-only |
+| Replacing a file or redirecting a path between verification and use | Not prevented; deploy the full installation read-only to untrusted parties |
+| Changed inputs, lookup cache data, external services or working directory | Not checked; the operator owns these inputs and the invocation |
+| Substituting a legacy book | Still allowed for compatibility; the caller must enforce the authenticated book it intends to use |
+
+`score --lookup-cache /absolute/directory` supplies only
+`HINGE_LOOKUP_CACHE` to each lookup in addition to the usual fixed `PATH`.
+Lookup programs must honor that contract themselves. Without the flag, the
+child environment is unchanged. Hinge does not create or validate cache contents.
 
 ## Evidence
 
