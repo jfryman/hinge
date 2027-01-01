@@ -30,4 +30,4 @@ jobs:
       - name: go test
         run: go test -race -count=1 ./...
       - name: build
-        run: CGO_ENABLED=0 go build -trimpath -o /dev/null ./cmd/hinge
+        run: CGO_ENABLED=0 go build -trimpath -o /dev/null ./cmd/hinge && CGO_ENABLED=0 go build -trimpath -o /dev/null ./cmd/swap-record

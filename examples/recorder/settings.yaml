@@ -1,0 +1,57 @@
+# Where the recorder of one-for-one replacements looks (lode/recorder.md). Made-up names.
+# Whoever can write this file decides what counts: it belongs to the person who signs the rule book.
+version: 1
+book: /var/lib/swap-record
+public_key: "0000000000000000000000000000000000000000000000000000000000000001" # the areas' replacement_key
+old: puppet
+new: ansible
+
+bao:
+  url: https://bao.example:8200
+  auth: jwt-cluster
+  role: swap-record
+  jwt_file: /var/run/secrets/openbao/token
+  sign: transit/sign/swap-record   # Ed25519, can't be read out
+  ssh: ssh/sign/swap-record        # a certificate for minutes, one principal, one forced command
+  token: secret/data/swap-record/gitlab
+
+forge: # GitLab, read only
+  url: https://gitlab.example
+  project: group/hosts
+  branch: main
+  file: hosts.yml          # the switch takes one name out of this list, and does nothing else
+  list: all.old.hosts
+  plan: {status: runner/apply, user: 17, text: no changes}   # the runner's own word; anybody may set a status, so the account's number counts
+
+ssh: {user: swap-eye, known_hosts: /etc/swap-record/known_hosts}   # a @cert-authority line
+
+review: # the second reader's signed verdict, found in the request's comments
+  kind: review-1
+  by: reader
+  key: "0000000000000000000000000000000000000000000000000000000000000002"
+  stops: 3    # so many signed stops for one host in so many days, over all requests: a person should look
+  days: 14
+
+bell:
+  prometheus: http://prometheus.example:9090
+  alertmanager: http://alertmanager.example:9093
+  alerts: {HostDrift: host}   # alert: the label with the host's name
+
+rows: # beside changed, unowned, failed_units, named_units_active and secret_files
+  # an alert of the new way that watches this host: loaded, healthy, and with a fresh number of this host to look at
+  - {name: watched, rule: HostDrift, query: 'count(host_drift_changed{instance="{address}:9100"})', direction: min, bar: 1}
+  - {name: node_ready, query: 'max(node_ready{node="{host}"})', direction: min, bar: 1}
+
+except: # what a host built without the old way may lack or have differently
+  - {resource: 'Exec\[reload units\]', why: a handler does it and nothing is left to see}
+  # compare: what shows that it was done. may_differ: content or mode, the rest has to be the same. moves: it changes by itself
+  - {resource: 'Exec\[name service: directory users\]', why: one line in this file, compare: [/etc/nsswitch.conf]}
+  - {resource: 'File\[/etc/app/token\]', why: a secret of its own on each host, may_differ: [content]}
+
+day: {many: 8, flood: 20}
+
+hosts:
+  alpha:
+    address: 192.0.2.10
+    alias: alpha.example        # the name in its host certificate
+    rebuilt: {name: beta, address: 192.0.2.11, alias: beta.example}

@@ -27,6 +27,7 @@ type Part struct {
 // Result is the score of one action under one book.
 type Result struct {
 	RestoreAgeSeconds *int64   `json:"restore_age_seconds,omitempty"`
+	Merge             *Merge   `json:"merge,omitempty"` // of a replacement: the answer is about this merge and no other
 	ID                string   `json:"id,omitempty"`
 	Risk              int      `json:"risk"`
 	Proof             string   `json:"proof"`
@@ -73,6 +74,9 @@ func Evaluate(b *Book, a *Areas, act *Action, now time.Time) Result {
 	sort.SliceStable(r.Why, func(i, j int) bool { return points(r.Why[i]) > points(r.Why[j]) })
 	if !swap && (r.Outcome == Prove || r.Outcome == Ask) {
 		ways(b, v, shown, c, &r)
+	}
+	if act.Swap != nil {
+		r.Merge = act.Swap.Merge
 	}
 	if act.Swap != nil && !act.Swap.Restore.At.IsZero() {
 		age := int64(now.Sub(act.Swap.Restore.At) / time.Second)

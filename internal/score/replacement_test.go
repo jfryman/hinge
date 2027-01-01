@@ -250,6 +250,46 @@ func TestReplacementBelievesTheRecorder(t *testing.T) {
 	}
 }
 
+func TestReplacementNamesOneMerge(t *testing.T) {
+	b, a, fixture, sign, _ := swapLab(t)
+	good := func() *Action {
+		act := fixture()
+		act.Swap.Merge = &Merge{Project: "group/hosts", Request: 7, Commit: strings.Repeat("1", 40), Base: strings.Repeat("2", 40)}
+		act.Swap.Planned = &Observation{now.Add(-time.Hour), strings.Repeat("e", 64), true, act.Swap.Merge.Commit}
+		return act
+	}
+	act := good()
+	sign(act)
+	if got := Evaluate(b, a, act, now); got.Outcome != Check || got.Merge == nil || got.Merge.Commit != act.Swap.Merge.Commit {
+		t.Fatalf("%+v", got)
+	}
+	for name, bend := range map[string]func(*Action){
+		"no plan":                   func(x *Action) { x.Swap.Planned = nil },
+		"the plan changes a thing":  func(x *Action) { x.Swap.Planned.Pass = false },
+		"a plan of another commit":  func(x *Action) { x.Swap.Planned.Of = strings.Repeat("3", 40) },
+		"an old plan":               func(x *Action) { x.Swap.Planned.At = now.Add(-2 * day) },
+		"the plan is the alarm too": func(x *Action) { x.Swap.Planned.Record = x.Swap.Alarm.Record },
+		"half a commit":             func(x *Action) { x.Swap.Merge.Commit = "1111" },
+		"no base":                   func(x *Action) { x.Swap.Merge.Base = "" },
+		"no request":                func(x *Action) { x.Swap.Merge.Request = 0 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			act := good()
+			bend(act)
+			sign(act)
+			if got := Evaluate(b, a, act, now); got.Outcome != Prove || !strings.Contains(strings.Join(got.Opens, " "), "name the one merge exactly") {
+				t.Fatalf("%s %q", got.Outcome, got.Opens)
+			}
+		})
+	}
+	act = good()
+	sign(act)
+	act.Swap.Merge.Commit = strings.Repeat("4", 40)
+	if got := Evaluate(b, a, act, now); got.Outcome != Prove {
+		t.Fatal("another commit under the same signature")
+	}
+}
+
 func TestMatchingSwapRequirements(t *testing.T) {
 	b, a, fixture, sign, _ := swapLab(t)
 	a.Swaps = append(a.Swaps, Swap{"**", map[string]string{"extra": "min"}})

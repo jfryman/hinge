@@ -30,7 +30,24 @@ type Replacement struct {
 	BuilderModels            []string // of everybody who wrote any of it
 	Checker, CheckerModel    string
 	Review                   Observation
-	Signature                []byte
+	// Merge is the one merge this record is for. Whoever merges pins it: with
+	// another commit or on another base the record is worth nothing.
+	Merge *Merge `json:",omitempty"`
+	// Planned: the new way's own plan for that commit had nothing to change.
+	Planned   *Observation `json:",omitempty"`
+	Signature []byte
+}
+
+// Merge names one merge exactly.
+type Merge struct {
+	Project string `json:"project"`
+	Request int    `json:"request"`
+	Commit  string `json:"commit"`
+	Base    string `json:"base"` // the head of the target branch that the plan was made on
+}
+
+func (m *Merge) exact() bool {
+	return m.Project != "" && m.Request > 0 && commitPattern.MatchString(m.Commit) && commitPattern.MatchString(m.Base) && m.Commit != m.Base
 }
 
 // Baseline is what the old one was measured at, and which way is better.
@@ -126,6 +143,7 @@ func (a *Areas) otherModel(builders []string, checker string) bool {
 }
 
 var (
+	commitPattern = regexp.MustCompile("^[0-9a-f]{40}([0-9a-f]{24})?$")
 	digestPattern = regexp.MustCompile("^[0-9a-f]{64}$")
 	placePattern  = regexp.MustCompile("^[a-z0-9]([a-z0-9._/-]*[a-z0-9])?$") // one spelling for one place
 )
@@ -205,6 +223,9 @@ func (a *Areas) replacement(act *Action, v Values, now time.Time) (map[string]bo
 		authorsKnown = authorsKnown && strings.TrimSpace(name) != ""
 	}
 	require(observed(r.Review, reviewed, day) && !r.Review.At.Before(r.Compared) && !r.Review.At.Before(r.Restore.At) && !r.Review.At.Before(r.Rollback.At) && !r.Review.At.Before(r.Alarm.At) && authorsKnown && act.Asker != "" && a.second(act, r.Checker) && a.otherModel(r.BuilderModels, r.CheckerModel), "get fresh review of results from an allowed non-author using a different model")
+	if r.Merge != nil {
+		require(r.Merge.exact() && r.Planned != nil && observed(*r.Planned, r.Merge.Commit, day), "name the one merge exactly, with a plan of that commit that changes nothing, within a day")
+	}
 	if len(gaps) > 0 {
 		return nil, gaps
 	}
